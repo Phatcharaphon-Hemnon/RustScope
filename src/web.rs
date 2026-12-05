@@ -339,7 +339,6 @@ impl<F: FnMut(&str, &str, Outcome, &str)> Document<'_, F> {
                 serde_json::to_vec(&(&document_key, semantic)).expect("serialize form identity");
             let item = identity("form", &key);
             *counts.entry(item.clone()).or_insert(0) += 1;
-            let action = form.attr("action");
             let overrides = owned
                 .iter()
                 .filter(|control| {
@@ -349,19 +348,27 @@ impl<F: FnMut(&str, &str, Outcome, &str)> Document<'_, F> {
                         _ => matches!(kind.as_deref(), Some("submit" | "image")),
                     }
                 })
-                .filter_map(|control| control.attr("formaction").map(Some));
-            let mut destinations = std::iter::once(action).chain(overrides).map(|action| {
-                match action.map(trim_html).filter(|value| !value.is_empty()) {
+                .enumerate()
+                .filter_map(|(index, control)| {
+                    control
+                        .attr("formaction")
+                        .map(|value| (Some(index + 1), Some(value)))
+                });
+            let destinations = std::iter::once((None, form.attr("action"))).chain(overrides);
+            let mut bad = Vec::new();
+            let mut uncertain = false;
+            for (control, action) in destinations {
+                let target = match action.map(trim_html).filter(|value| !value.is_empty()) {
                     Some(value) => self.base.join(value).ok(),
                     None => Some(self.url.clone()),
-                }
-            });
-            let mut bad = BTreeSet::new();
-            let mut uncertain = false;
-            for target in destinations.by_ref() {
+                };
                 match target {
                     Some(url) if url.scheme() == "http" => {
-                        bad.insert(redacted_location(&url));
+                        let source = control.map_or_else(
+                            || "Form action".into(),
+                            |index| format!("Submit control {index} formaction"),
+                        );
+                        bad.push(format!("{source}: {}", redacted_location(&url)));
                     }
                     Some(url) if url.scheme() == "https" => {}
                     _ => uncertain = true,
@@ -371,8 +378,8 @@ impl<F: FnMut(&str, &str, Outcome, &str)> Document<'_, F> {
                 (
                     Finding,
                     format!(
-                        "HTML from {document_location} declares an HTTP destination: {}",
-                        bad.into_iter().collect::<Vec<_>>().join(", ")
+                        "HTML from {document_location} declares an HTTP destination\n{}",
+                        bad.join("\n")
                     ),
                 )
             } else if uncertain {

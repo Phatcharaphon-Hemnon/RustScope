@@ -4,13 +4,17 @@ use crate::{
     dependencies::{MAINTENANCE, VULNERABILITIES},
     domain::{
         Change, ChangeStatus, Observation, Outcome, Round, Rule, catalog, compare, extensions,
+        imported_header_rules,
     },
     model::{Project, Review, Scan},
     scope::{Scope, safe_url},
     web::redacted_location,
 };
 use askama::Template;
-use std::collections::BTreeMap;
+use regex::Regex;
+use std::{collections::BTreeMap, sync::LazyLock};
+
+mod guidance;
 
 mod filters {
     use askama::Values;
@@ -105,6 +109,7 @@ pub struct Feedback<'a> {
     pub values: Option<&'a Fields>,
     pub section: &'a str,
     pub readiness: Option<&'a Scan>,
+    pub verification_method: &'a str,
 }
 
 impl Feedback<'_> {
@@ -127,6 +132,7 @@ struct ProjectPage<'a> {
     scope_url: String,
     challenge_url: String,
     dns_challenge_name: Option<String>,
+    verify_dns: bool,
     feedback: Feedback<'a>,
     active: bool,
     scans: &'a [Scan],
@@ -152,8 +158,10 @@ pub fn project(
     } else {
         String::new()
     };
-    let work_section = if !owner || p.demo || scope.is_none() {
+    let work_section = if !owner || p.demo {
         ""
+    } else if scope.is_none() {
+        "expired"
     } else if p.verified {
         "scan"
     } else {
@@ -172,6 +180,11 @@ pub fn project(
     } else {
         EvidenceGroups::default()
     };
+    let dns_challenge_name = if challenge_url.is_empty() {
+        None
+    } else {
+        scope.as_ref().and_then(Scope::dns_challenge_name)
+    };
     Ok(ProjectPage {
         p,
         owner,
@@ -185,11 +198,8 @@ pub fn project(
         } else {
             safe_url(&p.base)
         },
-        dns_challenge_name: if challenge_url.is_empty() {
-            None
-        } else {
-            scope.as_ref().and_then(Scope::dns_challenge_name)
-        },
+        verify_dns: feedback.verification_method == "dns" && dns_challenge_name.is_some(),
+        dns_challenge_name,
         challenge_url,
         feedback,
         active: scope.is_some(),
@@ -206,7 +216,23 @@ pub fn project(
 pub struct ImportedEvidence {
     pub target: String,
     pub status: u16,
+    pub assessed_at: i64,
     pub observations: Vec<Observation>,
+}
+
+impl ImportedEvidence {
+    fn origin(&self) -> &str {
+        self.target
+            .split_once(" (path/")
+            .map_or(self.target.as_str(), |(origin, _)| origin)
+    }
+
+    fn evaluated(&self) -> usize {
+        self.observations
+            .iter()
+            .filter(|observation| matches!(observation.outcome, Outcome::Passed | Outcome::Finding))
+            .count()
+    }
 }
 
 #[derive(Template)]
@@ -217,6 +243,70 @@ struct ImportedEvidencePage<'a> {
     report: Option<ImportedEvidence>,
     rules: Vec<Rule>,
     error: &'a str,
+    fields: Feedback<'a>,
+    counts: OutcomeCounts,
+}
+
+struct HeaderResult<'a> {
+    rule: &'a Rule,
+    reason: &'a str,
+    remaining: Vec<&'a str>,
+}
+
+impl HeaderResult<'_> {
+    fn short(&self) -> bool {
+        self.remaining.is_empty() && self.reason.len() < 300
+    }
+}
+
+impl ImportedEvidencePage<'_> {
+    fn results(&self, outcome: &Outcome) -> Vec<HeaderResult<'_>> {
+        self.report
+            .iter()
+            .flat_map(|report| &report.observations)
+            .filter(|observation| observation.outcome == *outcome)
+            .filter_map(|observation| {
+                let rule = self.rules.iter().find(|rule| rule.id == observation.rule)?;
+                let mut remaining: Vec<_> = observation.observed.lines().collect();
+                // Lead with a cookie whose result matches the rule's aggregate outcome.
+                let reason_index = remaining
+                    .iter()
+                    .position(|line| {
+                        line.split_once(" · ").is_some_and(|(_, assessment)| {
+                            assessment
+                                .strip_prefix(outcome.label())
+                                .is_some_and(|rest| rest.starts_with('.'))
+                        })
+                    })
+                    .unwrap_or(0);
+                let reason = if remaining.is_empty() {
+                    ""
+                } else {
+                    remaining.remove(reason_index)
+                };
+                Some(HeaderResult {
+                    rule,
+                    reason,
+                    remaining,
+                })
+            })
+            .collect()
+    }
+}
+
+fn header_text(value: &str) -> Vec<(&str, bool)> {
+    static HEADER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:content-security-policy(?:-report-only)?|x-content-type-options|strict-transport-security|referrer-policy|x-frame-options|set-cookie|cache-control|content-type|frame-ancestors|default-src|script-src(?:-elem)?|s-maxage|max-age|no-store|httponly|samesite|nosniff)\b").expect("header names")
+    });
+    let mut pieces = Vec::new();
+    let mut start = 0;
+    for header in HEADER.find_iter(value) {
+        pieces.push((&value[start..header.start()], false));
+        pieces.push((header.as_str(), true));
+        start = header.end();
+    }
+    pieces.push((&value[start..], false));
+    pieces
 }
 
 pub fn imported_evidence(
@@ -224,13 +314,25 @@ pub fn imported_evidence(
     session: &Session,
     report: Option<ImportedEvidence>,
     error: &str,
+    values: Option<&Fields>,
 ) -> anyhow::Result<String> {
+    let mut counts = OutcomeCounts::default();
+    if let Some(report) = &report {
+        for observation in &report.observations {
+            counts.record(observation.outcome);
+        }
+    }
     Ok(ImportedEvidencePage {
         project,
         session,
         report,
-        rules: catalog(),
+        rules: imported_header_rules(),
         error,
+        fields: Feedback {
+            values,
+            ..Feedback::default()
+        },
+        counts,
     }
     .render()?)
 }
@@ -250,6 +352,18 @@ struct OutcomeCounts {
     passed: usize,
     review: usize,
     na: usize,
+}
+
+impl OutcomeCounts {
+    fn record(&mut self, outcome: Outcome) {
+        match outcome {
+            Outcome::Finding => self.findings += 1,
+            Outcome::Passed => self.passed += 1,
+            Outcome::Review => self.review += 1,
+            Outcome::Na => self.na += 1,
+            Outcome::Insufficient => self.insufficient += 1,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -275,6 +389,18 @@ struct ResultGroup<'a> {
     finding: bool,
 }
 
+impl ResultGroup<'_> {
+    fn insufficient(&self) -> bool {
+        self.observations
+            .iter()
+            .any(|(_, obs)| obs.outcome == Outcome::Insufficient)
+    }
+}
+
+fn rated(rule: &Rule) -> bool {
+    matches!(rule.severity, "High" | "Medium" | "Low" | "Critical")
+}
+
 #[derive(Default)]
 pub struct ReportView {
     pub full: bool,
@@ -287,6 +413,7 @@ struct Report<'a> {
     p: &'a Project,
     scan: &'a Scan,
     target: String,
+    pending_target: &'a str,
     session: &'a Session,
     pending: bool,
     may_review: bool,
@@ -451,18 +578,12 @@ pub fn report_with_view(
             .entry((obs.rule.clone(), obs.item.clone()))
             .or_insert_with(Vec::new)
             .push((index, obs));
-        match obs.outcome {
-            Outcome::Finding => {
-                outcome_counts.findings += 1;
-                *severity_counts.entry(rule.severity).or_default() += 1;
-            }
-            Outcome::Insufficient => {
-                outcome_counts.insufficient += 1;
-                gaps.entry(rule.id).or_insert(obs.observed.as_str());
-            }
-            Outcome::Passed => outcome_counts.passed += 1,
-            Outcome::Review => outcome_counts.review += 1,
-            Outcome::Na => outcome_counts.na += 1,
+        outcome_counts.record(obs.outcome);
+        if obs.outcome == Outcome::Finding && rated(&rule) {
+            *severity_counts.entry(rule.severity).or_default() += 1;
+        }
+        if obs.outcome == Outcome::Insufficient {
+            gaps.entry(rule.id).or_insert(obs.observed.as_str());
         }
         if !view.findings_only || obs.outcome == Outcome::Finding {
             let group = groups.entry(rule.id).or_insert_with(|| ResultGroup {
@@ -547,6 +668,7 @@ pub fn report_with_view(
         p,
         scan,
         target: report_target(p, scan),
+        pending_target: if role == "owner" { &scan.target } else { "" },
         session,
         pending,
         view,
@@ -897,7 +1019,7 @@ mod tests {
             assert_eq!(html.contains("http-equiv=\"refresh\""), !title.is_empty());
             if !title.is_empty() {
                 assert!(html.contains(&format!("<h1>{title}</h1>")));
-                assert!(html.contains("Check status now"));
+                assert!(html.contains("Refresh report status"));
             }
         }
     }

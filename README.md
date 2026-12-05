@@ -69,7 +69,21 @@ The two sample PDFs show why a 403 cannot close the issue and what evidence fina
 
 ## Analyze pasted response headers
 
-Open a project and select **Analyze response headers**. Enter the final URL, HTTP status, and the supported response headers shown in your browser. RustScope reads the supplied text locally, evaluates supported A02 checks, and labels the result **User-provided evidence**. Save the report using **Print / Save PDF**. Imported evidence does not enter scan history or verify a fix.
+Open a project you own, select **Check headers**, then use **Analyze response headers**. Enter the final URL, HTTP status, and headers from the browser’s Network panel. Use one field per line, including repeated fields. RustScope evaluates the submitted text and context with zero outbound HTTP or DNS requests. The project can still be awaiting domain verification. Live scans require separate scope verification.
+
+| Rule | OWASP mapping | When it applies and what it checks |
+|---|---|---|
+| A02-01 · File type | A02 Security Misconfiguration | Designated downloads. Checks `X-Content-Type-Options: nosniff`. |
+| A02-02 · HTTPS enforcement | A02 Security Misconfiguration | HTTPS responses. Checks HSTS for a positive `max-age`. |
+| X02-01 · Content Security Policy | A02 Security Misconfiguration | HTML or XHTML. Checks enforced script source lists for wildcard or scheme-wide allowances, including the `default-src` fallback. Multiple policies apply together. Report-only policies do not enforce restrictions. |
+| A02-05 · Page framing | A02 Security Misconfiguration | HTML or XHTML. Checks enforced CSP `frame-ancestors` first and falls back to `X-Frame-Options` when the complete submission establishes that the CSP directive is absent. |
+| X07-01 · Cookie attributes | A07 Authentication Failures | Each `Set-Cookie` field. Checks `SameSite=None` without `Secure`. Cookies you designate by name also receive session checks for HTTPS, `Secure`, `HttpOnly`, and an explicit valid `SameSite` value. |
+| X02-02 · Referrer policy | A02 Security Misconfiguration | Checks the last recognized `Referrer-Policy` value for full URL disclosure across origins. |
+| A02-06 · Data caching | A02 Security Misconfiguration | Responses you mark sensitive or authenticated. Checks for explicit shared caching. `private` restricts shared caching but still allows private storage. `no-store` prohibits both. |
+
+Include `Content-Type` for the two HTML checks. Mark the supported headers complete only if you checked the original response and included every supported field present. Omitted headers in a partial submission produce insufficient evidence where their absence would affect the decision. Leave sensitivity as **Unknown** when you cannot establish it. Replace cookie values with placeholders before pasting and list session cookie names separated by spaces. Reports show field numbers and attribute observations without cookie names or values.
+
+The report labels results **User-provided evidence** and counts rules with a pass or finding out of seven available rules. Use **Print / Save PDF** to retain a copy. In the browser print dialog, choose **A4** and turn off **Headers and footers** (usually under **More settings**) to omit the browser’s URL and timestamp. The report is readable with background graphics disabled. Imported evidence stays outside live scan history and verified-fix workflows.
 
 For a live scan, verify the project with the challenge file or publish the displayed challenge as a DNS TXT record. DNS verification uses the server’s configured resolver. Both methods authorize only the project’s configured scope and expiry.
 

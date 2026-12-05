@@ -1,2 +1,14 @@
-<dt>Impact</dt><dd>{{ rule.impact }}</dd>
-<dt>Remediation</dt><dd>{{ rule.remediation }}</dd>
+{% if finding %}
+<section class="finding-guidance">
+  <h3>Why it matters</h3><p>{{ guidance.impact }}</p>
+  <h3>How to fix it</h3><p>{{ guidance.fix }}</p>
+  <h3>How to verify the fix</h3>
+  {% if pasted %}<p>Capture fresh headers from the same resource after deployment and paste them into Check headers with the same context. {{ guidance.retest }}</p>
+  {% else %}<p>Use Verified scan on the same resource and policy with fresh release evidence. {{ guidance.retest }}</p>{% endif %}
+</section>
+{% endif %}
+{% if insufficient %}
+<section class="finding-guidance">
+  <h3>How to collect the missing evidence</h3><p>{{ guidance.collect }}</p>
+</section>
+{% endif %}

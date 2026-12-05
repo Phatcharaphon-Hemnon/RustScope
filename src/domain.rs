@@ -57,6 +57,14 @@ pub fn extensions() -> Vec<Rule> {
     parse_catalog(include_str!("extensions.tsv"))
 }
 
+pub fn imported_header_rules() -> Vec<Rule> {
+    catalog()
+        .into_iter()
+        .filter(|rule| matches!(rule.id, "A02-01" | "A02-02" | "A02-05" | "A02-06"))
+        .chain(parse_catalog(include_str!("imported_headers.tsv")))
+        .collect()
+}
+
 fn parse_catalog(rows: &'static str) -> Vec<Rule> {
     rows.lines()
         .filter_map(|line| {
