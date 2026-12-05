@@ -6,11 +6,14 @@
 <title>{% block title %}RustScope{% endblock %}</title>
 {% block refresh %}{% endblock %}
 <style>{% include "style.css" %}</style>
-<script src="/ui.js" defer></script>
+<script src="/ui.js"></script>
 </head>
 <body class="app-shell">
 <a class="skip" href="#content">Skip to content</a>
-<header class="banner"><div class="wrap"><a class="brand-link" href="/">RustScope</a>{% block account %}{% endblock %}</div></header>
+<header class="banner"><div class="wrap"><a class="brand-link" href="/">RustScope</a>{% block account %}{% endblock %}
+<label class="theme-control" hidden>Theme
+<select id="theme-preference"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option><option value="contrast">High contrast</option></select>
+</label></div></header>
 <main id="content" tabindex="-1" class="wrap app-main">{% block content %}{% endblock %}</main>
 </body>
 </html>

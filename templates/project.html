@@ -2,57 +2,92 @@
 {% import "scan-evidence.html" as checks %}
 {% block account %}{% let navigation = "projects" %}{% include "account.html" %}{% endblock %}
 {% block title %}{{ p.name }} · RustScope{% endblock %}
-{% macro error(key) %}{% if feedback.field == key %}<p class="form-error" id="{{ key }}-error" role="alert" tabindex="-1" autofocus>⚠ {{ feedback.message }}</p>{% endif %}{% endmacro %}
+{% macro error(key) %}{% if feedback.field == key %}<p class="form-error" id="{{ key }}-error" role="alert" tabindex="-1" autofocus>{{ feedback.message }}</p>{% endif %}{% endmacro %}
 {% macro copy_value(key,value,label,action) %}<div class="copy-field">
 <div>{{ label }} <button hidden type="button" data-copy="{{ key }}" aria-label="Copy verification {{ key }}">{{ action }}</button></div><code id="{{ key }}">{{ value }}</code></div>
 {% endmacro %}
+{% macro scope_summary() %}
+<h2>Scan scope</h2>
+<p>{% if !active %}<strong class="pending">Expired</strong>{% elif p.verified %}<strong class="verified">Verified</strong>{% else %}<strong class="pending">Awaiting verification</strong>{% endif %}</p>
+<p><code>{{ scope_url }}</code></p>
+<details><summary>{% if active %}Expires{% else %}Expired{% endif %} {{ crate::ui::utc_date(p.expires) }}</summary><code>{{ p.expires }}</code> Unix seconds</details>
+{% endmacro %}
 {% block content %}
+{% let verified_mode = owner && !p.demo && section != "history" && section != "members" %}
 <nav aria-label="Breadcrumb"><a href="/">Projects</a> / {{ p.name }}</nav>
 <header class="project-head" id="overview">
-<div>
-<h1>{{ p.name }}</h1>
-<p class="subtitle">{{ role_label }} · {% if p.demo %}Offline demo{% else %}Live{% endif %} · {% if !active %}<span class="pending">Expired</span>{% elif p.verified %}<span class="verified">Verified</span>{% else %}<span class="pending">Awaiting verification</span>{% endif %}</p>
-<details>
-<summary>{% if active %}Expires{% else %}Expired{% endif %} {{ crate::ui::utc_date(p.expires) }} · Timestamp details</summary><code>{{ p.expires }}</code> Unix seconds</details>
-<p>Scope <code>{{ scope_url }}</code></p></div>
-{% if owner && !active %}<a class="primary" href="/#create">Create project</a>{% endif %}
-</header>
+<div><h1>{{ p.name }}</h1><p class="subtitle">{{ role_label }} · {% if p.demo %}Offline demo{% else %}Live project{% endif %}</p>
+{% if !verified_mode %}{% call scope_summary() %}{% endif %}
+</div></header>
 <nav class="sections" aria-label="Project sections">
 {% if !work_section.is_empty() %}
-<a data-work-section href="/p/{{ p.id }}?section={{ work_section }}"{% if section == work_section %} aria-current="page"{% endif %}>{% if work_section == "scan" %}Scan{% else %}Verification{% endif %}</a>
+<a data-work-section href="/p/{{ p.id }}?section={{ work_section }}"{% if section == work_section %} aria-current="page"{% endif %}>Assessment</a>
 {% endif %}
 <a href="/p/{{ p.id }}?section=history"{% if section == "history" %} aria-current="page"{% endif %}>History</a>
 {% if owner %}<a href="/p/{{ p.id }}?section=members"{% if section == "members" %} aria-current="page"{% endif %}>Members</a>{% endif %}
 </nav>
 {% if owner && !p.demo %}
-<p class="project-tools"><a class="button" href="/p/{{ p.id }}/evidence">Analyze response headers</a></p>
+{% let project_id = p.id %}{% let headers_mode = false %}{% include "assessment-mode.html" %}
 {% endif %}
+{% if verified_mode %}<div class="assessment-work"><aside class="scope-summary" aria-label="Scope and verification">{% call scope_summary() %}</aside>{% endif %}
 {% if section == "verification" %}
-<section class="panel project-task" id="scan">
-<h2>Verify scope</h2>{% call error("verification") %}
+<section class="panel project-task workflow" id="scan" aria-labelledby="work-title">
+<header class="workflow-heading">
+<h2 id="work-title">Verify scope</h2>
+<p>Scan an exact resource on a website you control.</p>
+</header>
+{% call error("verification") %}
+<nav class="method-switch" aria-label="Verification method">
+<a href="?section=verification&amp;method=file#scan"{% if !verify_dns %} aria-current="page"{% endif %}>Verification file</a>
+{% if dns_challenge_name.is_some() %}<a href="?section=verification&amp;method=dns#scan"{% if verify_dns %} aria-current="page"{% endif %}>DNS TXT</a>{% endif %}
+</nav>
 <ol class="steps">
+{% if verify_dns %}
+{% if let Some(name) = dns_challenge_name %}
 <li>
-<h3>Publish verification file</h3>
-<p>Serve only the challenge code as plain text.</p>
+<h3>Publish the TXT record</h3>
+<p>Add a TXT record at your DNS provider using this name and value.</p>
+{% call copy_value("dns-name", name, "Record name", "Copy name") %}
+{% call copy_value("code", p.challenge, "TXT record value", "Copy value") %}
+</li>
+<li>
+<h3>Check the record</h3>
+<form action="/p/{{ p.id }}/verify" method="post">
+<input type="hidden" name="csrf" value="{{ session.csrf }}">
+<button class="primary" name="method" value="dns">Check DNS TXT</button>
+</form>
+</li>
+{% endif %}
+{% else %}
+<li>
+<h3>Publish the verification file</h3>
+<p>Serve the challenge code on its own as plain text at the URL shown here.</p>
 {% call copy_value("url", challenge_url, "File URL", "Copy URL") %}
-{% call copy_value("code", p.challenge, "Challenge code", "Copy code") %}<output id="copy-status"></output></li>
+{% call copy_value("code", p.challenge, "Challenge code", "Copy code") %}
+{% if p.upgrade %}<p>Publish the same verification file at the equivalent HTTPS URL on the default port.</p>{% endif %}
+</li>
 <li>
-<h3>Check verification</h3>{% if p.upgrade %}<p>Publish the same verification file at the equivalent HTTPS URL on the default port.</p>{% endif %}
+<h3>Check the file</h3>
 <form action="/p/{{ p.id }}/verify" method="post">
 <input type="hidden" name="csrf" value="{{ session.csrf }}">
 <button class="primary" name="method" value="file">Check verification</button>
-</form></li>
-{% if let Some(name) = dns_challenge_name %}
-<li><h3>Use a DNS TXT record instead</h3>
-<p>Publish the same challenge code as a TXT record at <code>{{ name }}</code> to authorize the displayed scope.</p>
-<form action="/p/{{ p.id }}/verify" method="post"><input type="hidden" name="csrf" value="{{ session.csrf }}"><button name="method" value="dns">Check DNS TXT</button></form>
+</form>
 </li>
 {% endif %}
 </ol>
+<output id="copy-status" role="status"></output>
+<p class="hint">When verification succeeds, this project shows <strong>Verified</strong> and opens the scan form.</p>
+</section>
+{% elif section == "expired" %}
+<section class="panel project-task workflow" id="scan">
+<h2>Scope expired</h2>
+<p>Scan an exact resource on a website you control.</p>
+<p>Create a project with a new scope to start another verified scan.</p>
+<a class="primary" href="/#create">Create project</a>
 </section>
 {% elif section == "scan" %}
-<section class="panel project-task" id="scan">
-<h2 class="panel-heading">Scan</h2>
+<section class="panel project-task workflow" id="scan">
+<header class="workflow-heading"><h2>Start a scan</h2><p>Scan an exact resource on a website you control.</p></header>
 {% if let Some(scan) = feedback.readiness %}
 <section class="readiness" aria-labelledby="readiness-heading">
 <h3 id="readiness-heading" tabindex="-1" autofocus>Scan readiness</h3>
@@ -69,7 +104,7 @@
 <div class="form-grid">
 <fieldset>
 <legend>Target</legend>
-<label>Target URL <input type="url" name="target" {% if feedback.field == "target" %}aria-invalid="true" aria-errormessage="target-error"{% endif %} value="{{ feedback.value("target", p.base) }}" required></label>{% call error("target") %}
+<label>Exact resource URL <input type="url" name="target" {% if feedback.field == "target" %}aria-invalid="true" aria-errormessage="target-error"{% endif %} value="{{ feedback.value("target", p.base) }}" required></label>{% call error("target") %}
 <label>Environment <select name="environment" {% if feedback.field == "environment" %}aria-invalid="true" aria-errormessage="environment-error"{% endif %}>{% for (key, label) in [("test","Test"),("staging","Staging"),("production","Production")] %}<option value="{{ key }}"{% if feedback.value("environment","test") == *key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>{% call error("environment") %}
 </fieldset>
 <fieldset>
@@ -120,4 +155,5 @@
 <label>Existing username <input name="user" {% if feedback.field == "user" %}aria-invalid="true" aria-errormessage="user-error"{% endif %} value="{{ feedback.value("user","") }}" required></label>{% call error("user") %}<label>Role <select name="role" {% if feedback.field == "role" %}aria-invalid="true" aria-errormessage="role-error"{% endif %}><option value="viewer">Viewer</option><option value="reviewer"{% if feedback.value("role","") == "reviewer" %} selected{% endif %}>Reviewer</option></select></label>{% call error("role") %}<button>Save access</button></form>
 </section>
 {% endif %}
+{% if verified_mode %}</div>{% endif %}
 {% endblock %}

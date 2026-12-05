@@ -1,0 +1,73 @@
+{% macro technical(text) %}{% for (part, technical) in crate::ui::header_text(text) %}{% if technical %}<code>{{ part }}</code>{% else %}{{ part }}{% endif %}{% endfor %}{% endmacro %}
+<article class="report-shell header-report" aria-labelledby="header-report-title">
+  <header class="header-report-head">
+    <div>
+      <span class="header-report-brand">RustScope</span>
+      <h1 id="header-report-title">Response Header Report</h1>
+    </div>
+    <div class="report-controls no-print">
+      <button data-print hidden>Print / Save PDF</button>
+      <noscript>Use your browser’s Print command to save a PDF.</noscript>
+    </div>
+  </header>
+  <dl class="header-metadata">
+    <div><dt>Origin</dt><dd><code>{{ result.origin() }}</code></dd></div>
+    <div><dt>HTTP status</dt><dd><code>{{ result.status }}</code></dd></div>
+    <div><dt>Assessed</dt><dd>{{ crate::ui::utc_date(result.assessed_at) }}</dd></div>
+    <div><dt>Evidence source</dt><dd>User-provided evidence</dd></div>
+    <div class="header-resource"><dt>Redacted resource</dt><dd><code>{{ result.target }}</code></dd></div>
+  </dl>
+
+  <section class="header-coverage" aria-labelledby="header-coverage-title">
+    <div class="header-coverage-line">
+      <h2 id="header-coverage-title">{{ result.evaluated() }} of {{ rules.len() }} rules evaluated</h2>
+      {% if counts.insufficient > 0 %}
+      <p class="header-evidence-gap" data-outcome="Insufficient">{{ counts.insufficient }} {% if counts.insufficient == 1 %}check needs{% else %}checks need{% endif %} more evidence</p>
+      {% endif %}
+    </div>
+    {% include "report-counts.html" %}
+  </section>
+
+  <section aria-labelledby="header-results-title">
+    <h2 id="header-results-title">Rule results</h2>
+    {% for (outcome, label) in [(crate::domain::Outcome::Finding, "Findings"), (crate::domain::Outcome::Insufficient, "Insufficient evidence"), (crate::domain::Outcome::Passed, "Passed"), (crate::domain::Outcome::Review, "Needs review"), (crate::domain::Outcome::Na, "Not applicable")] %}
+    {% let rows = self.results(outcome) %}
+    {% if !rows.is_empty() %}
+    <section class="header-group">
+      <h3 class="header-group-name" data-outcome="{{ "{:?}"|format(outcome) }}">{{ label }}</h3>
+      <ul class="header-rule-list">
+        {% for row in rows %}
+        {% let rule = row.rule %}
+        {% let guidance = crate::ui::guidance::for_rule(rule, true) %}
+        {% let finding = outcome.label() == "Finding" %}
+        {% let show_severity = finding && crate::ui::rated(rule) %}
+        <li class="header-rule" data-rule="{{ rule.id }}" data-short="{{ row.short() }}">
+          <div class="header-rule-core">
+            <h4><code>{{ rule.id }}</code> {{ rule.name }} <small class="header-category-print print-only">· {{ rule.category }}{% if show_severity %} · Severity {{ rule.severity }}{% endif %}</small></h4>
+            <p class="header-rule-status" data-outcome="{{ "{:?}"|format(outcome) }}">{{ outcome.label() }}</p>
+            <p class="header-reason">{% call technical(row.reason) %}</p>
+          </div>
+          {% if outcome.label() == "Insufficient evidence" %}
+          <p class="header-collect"><strong>What to collect next</strong> {% call technical(guidance.collect) %}</p>
+          {% endif %}
+          <details class="header-rule-detail"{% if finding %} open{% endif %}>
+            <summary>Details for {{ rule.name }}</summary>
+            <p class="header-rule-category">{{ rule.category }}{% if show_severity %} · Severity {{ rule.severity }}{% endif %}</p>
+            {% for line in row.remaining %}<p class="header-extra-reason">{% call technical(line) %}</p>{% endfor %}
+            {% if finding %}
+            <div class="header-finding-details">
+              <p><strong>Why it matters</strong> {% call technical(guidance.impact) %}</p>
+              <p><strong>How to fix it</strong> {% call technical(guidance.fix) %}</p>
+              <p><strong>How to verify the fix</strong> Capture fresh headers from the same resource after deployment and paste them into Check headers with the same context. {% call technical(guidance.retest) %}</p>
+            </div>
+            {% endif %}
+          </details>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+    {% endfor %}
+  </section>
+  <p class="header-report-back no-print"><a href="/p/{{ project.id }}/evidence">Analyze another response</a></p>
+</article>

@@ -1,5 +1,5 @@
-<tr id="item-{{ index }}">
-  <th scope="row"><code>{{ obs.item }}</code></th>
-  <td data-label="Outcome" data-outcome="{{ "{:?}"|format(obs.outcome) }}">{{ obs.outcome.label() }}</td>
-  <td data-label="Evidence">{{ obs.observed|legacy_evidence }}</td>
-</tr>
+<section class="result-evidence" id="item-{{ index }}">
+  <p class="result-outcome" data-outcome="{{ "{:?}"|format(obs.outcome) }}"><strong>{{ obs.outcome.label() }}</strong></p>
+  <p class="evidence-location">Item <code>{{ obs.item }}</code></p>
+  <div class="evidence-block">{{ obs.observed|legacy_evidence }}</div>
+</section>

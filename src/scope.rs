@@ -34,7 +34,7 @@ fn txt_matches(parts: &[Box<[u8]>], token: &str) -> bool {
         .eq(token.bytes())
 }
 
-fn parse_resource(input: &str) -> Result<Url, Error> {
+pub(crate) fn parse_resource(input: &str) -> Result<Url, Error> {
     if input.len() > 2048
         || input.bytes().any(|b| b <= 32 || b >= 127)
         || input.contains(['%', '\\', '?', '#', '@'])

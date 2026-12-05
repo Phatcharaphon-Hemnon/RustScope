@@ -144,23 +144,66 @@ def run(binary, state, output=None, rounds_dir=None):
             assert "https://example.invalid" in member_page
             assert "https://example.invalid/app" not in member_page
             assert 'data-copy=' not in member_page
-        assert "_rustscope.example.invalid." in live_page
-        assert "Check DNS TXT" in live_page
+        assert "Verified scan" in live_page and "Check headers" in live_page
+        assert "Publish the verification file" in live_page and "Check DNS TXT" not in live_page
+        _, dns_page = owner.request(live_path + "?section=verification&method=dns")
+        assert "_rustscope.example.invalid." in dns_page and "Check DNS TXT" in dns_page
+        assert "Publish the verification file" not in dns_page
         evidence_path = live_path + "/evidence"
         _, evidence_form = owner.request(evidence_path)
-        assert "Analyze response headers" in evidence_form
+        assert "Analyze response headers" in evidence_form and "Find response headers in Firefox" in evidence_form
+        assert "7 rules are available" in evidence_form
         reader.request(evidence_path, expected=403)
-        supplied = dict(csrf=csrf, url="https://127.0.0.1/secret-path?token=REMOVE_ME",
-                        status=200, headers="Strict-Transport-Security: max-age=60\nSet-Cookie: REMOVE_ME")
+        _, incomplete = owner.request(evidence_path, dict(
+            csrf=csrf, url="https://elearning.sut.ac.th/", status=200, headers="",
+        ))
+        assert "0 of 7 rules evaluated" in incomplete and "6 checks need more evidence" in incomplete
+        incomplete_tags = Page(incomplete).tags
+        assert {tag["data-summary-outcome"]: tag["data-count"]
+                for tag in incomplete_tags if "data-summary-outcome" in tag} == {
+            "Finding": "0", "Passed": "0", "Insufficient": "6", "Na": "1",
+        }
+        assert [tag["data-outcome"] for tag in incomplete_tags
+                if tag.get("class") == "header-group-name"] == ["Insufficient", "Na"]
+        assert incomplete.index('data-rule="A02-05"') < incomplete.index('data-rule="A02-01"')
+        assert "What to collect next" in incomplete
+        supplied = dict(
+            csrf=csrf, url="https://offline.invalid/secret-path?token=REMOVE_ME",
+            status=200, complete="on", download="on", session_cookies="sid", sensitivity="yes",
+            headers="\n".join((
+                "CoNtEnT-tYpE: text/html",
+                "Strict-Transport-Security: max-age=60",
+                "X-Content-Type-Options: nosniff",
+                "Content-Security-Policy: default-src https:; frame-ancestors 'none'",
+                "X-Frame-Options: ALLOW-FROM invalid",
+                "Set-Cookie: sid=REMOVE_ME_COOKIE; Secure; HttpOnly; SameSite=Lax",
+                "sEt-CoOkIe: plain=REMOVE_ME_SECOND; Expires=Wed, 21 Oct 2030 07:28:00 GMT",
+                "Referrer-Policy: unsafe-url, strict-origin",
+                "Cache-Control: public",
+            )),
+        )
         _, imported = owner.request(evidence_path, supplied)
         assert "User-provided evidence" in imported and "Print / Save PDF" in imported
-        assert "HSTS max-age is 60 seconds" in imported
+        assert "7 of 7 rules evaluated" in imported
+        for rule in ("A02-01", "A02-02", "X02-01", "A02-05", "X07-01", "X02-02", "A02-06"):
+            assert f'data-rule="{rule}"' in imported
+        report_text = re.sub(r"<[^>]+>", "", imported)
+        assert "HSTS max-age is 60 seconds" in report_text
+        assert "Set-Cookie #2" in report_text and "Expires=" not in report_text
         assert "REMOVE_ME" not in imported and "secret-path" not in imported
         owner.request(evidence_path, dict(supplied, csrf="wrong"), 403)
         owner.request(evidence_path, dict(supplied, headers="a" * 16385), 400)
+        _, bad_import = owner.request(evidence_path, dict(supplied, headers="Set-Cookie: sid=REMOVE_ME\n folded"), 400)
+        assert "REMOVE_ME" not in bad_import
+        recovered = Page(bad_import)
+        assert recovered.value("url") == "https://offline.invalid/secret-path"
+        assert recovered.value("status") == "200" and recovered.value("session_cookies") == "sid"
+        assert 'value="yes" selected' in bad_import
+        assert 'href="' + evidence_path + '" aria-current="page"' in bad_import
         _, still_unverified = owner.request(live_path)
         assert "Awaiting verification" in still_unverified
         assert 'name="target"' not in still_unverified
+        owner.request(live_path + "/scan", dict(csrf=csrf, target="https://example.invalid/app"), 403)
         loopback, _ = owner.request("/projects", dict(live, base="http://127.0.0.1", upgrade=""))
         _, verify_error = owner.request(loopback + "/verify", {"csrf": csrf}, expected=422)
         assert "public IPv4 address" in verify_error
@@ -178,6 +221,8 @@ def run(binary, state, output=None, rounds_dir=None):
         _, viewer_page = reader.request(project)
         assert "Scan history" in viewer_page and 'name="target"' not in viewer_page
         db = sqlite3.connect(state / "rustscope.sqlite")
+        assert all(b"REMOVE_ME_COOKIE" not in file.read_bytes()
+                   for file in state.glob("rustscope.sqlite*"))
         # Exercise the real form after verification without contacting an external site.
         live_id = live_path.rsplit("/", 1)[-1]
         db.execute("UPDATE projects SET data=json_set(data, '$.verified', json('true')) WHERE id=?",
@@ -191,6 +236,9 @@ def run(binary, state, output=None, rounds_dir=None):
         owner.request(live_path + "/scan", dict(live_scan, target="https://example.invalid/outside"), 400)
         _, live_preview = owner.request(live_path + "/scan", dict(live_scan, target=verified_form.value("target")))
         assert "Scan readiness" in live_preview and "Cargo.lock was not supplied" in live_preview
+        _, invalid_live = owner.request(live_path + "/scan", dict(live_scan,
+            target=verified_form.value("target"), environment="invalid", lock="DO_NOT_ECHO"), 400)
+        assert "DO_NOT_ECHO" not in invalid_live and Page(invalid_live).value("release") == "v1"
         _, retained = owner.request(live_path + "/scan", dict(
             live_scan, target=verified_form.value("target"), environment="staging",
             lock='version = 3', sri="on", hsts_min="300",
@@ -206,6 +254,9 @@ def run(binary, state, output=None, rounds_dir=None):
         db.execute("UPDATE projects SET data=json_set(data, '$.expires', 1) WHERE id=?", (live_id,))
         db.commit()
         owner.request(live_path + "/scan", dict(live_scan, target=verified_form.value("target")), 403)
+        _, expired = owner.request(live_path)
+        assert "Scope expired" in expired and 'name="target"' not in expired
+        assert "Check headers" in expired
         reports = {}
         for fixture, change in (("issue", "New"), ("forbidden", "NotComparable"),
                                 ("persistent", "Persistent"), ("fixed", "VerifiedFixed")):
@@ -239,6 +290,8 @@ def run(binary, state, output=None, rounds_dir=None):
             assert "SIMULATED_SECRET" not in body and "@media print" in body
             assert "Extensions" in body and "/ 60 standard rules" in body
             assert body.index('id="results"') < body.index('id="compare"')
+            if fixture == "issue":
+                assert "How to verify the fix" in body and "Form action:" in body
             assert len([tag for tag in tags if "data-category" in tag]) == 10
             rule = None
             for tag in tags:

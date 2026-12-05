@@ -122,6 +122,7 @@ pub(super) async fn project(
         &token(),
         ui::Feedback {
             section: field(&query, "section"),
+            verification_method: field(&query, "method"),
             ..Default::default()
         },
     )?))
@@ -203,6 +204,7 @@ pub(super) async fn verify(
                     field: "verification",
                     message,
                     section: "verification",
+                    verification_method: method,
                     ..Default::default()
                 },
             )?;
@@ -228,6 +230,13 @@ pub(super) async fn project_error(
         .filter(|id| label(id))
         .cloned()
         .unwrap_or_else(token);
+    let mut retained = f.clone();
+    retained.remove("lock");
+    if let Some(target) = retained.get_mut("target")
+        && crate::scope::parse_resource(target).is_err()
+    {
+        target.clear();
+    }
     let page = ui::project(
         p,
         "owner",
@@ -237,7 +246,7 @@ pub(super) async fn project_error(
         ui::Feedback {
             field: field_name,
             message,
-            values: Some(f),
+            values: Some(&retained),
             section: if matches!(field_name, "user" | "role") {
                 "members"
             } else {

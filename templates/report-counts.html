@@ -1,0 +1,7 @@
+<ul class="report-counts" aria-label="Evidence outcomes">
+  <li data-summary-outcome="Finding" data-count="{{ counts.findings }}"><strong>{{ counts.findings }}</strong> Findings</li>
+  <li data-summary-outcome="Passed" data-count="{{ counts.passed }}"><strong>{{ counts.passed }}</strong> Passed</li>
+  <li data-summary-outcome="Insufficient" data-count="{{ counts.insufficient }}"><strong>{{ counts.insufficient }}</strong> Insufficient evidence</li>
+  <li data-summary-outcome="Na" data-count="{{ counts.na }}"><strong>{{ counts.na }}</strong> Not applicable</li>
+  {% if counts.review > 0 %}<li><strong>{{ counts.review }}</strong> Needs review</li>{% endif %}
+</ul>

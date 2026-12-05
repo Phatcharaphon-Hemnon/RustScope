@@ -1,0 +1,7 @@
+<nav class="assessment-mode no-print" aria-label="Assessment mode">
+  <span class="mode-label">Assessment mode</span>
+  <div class="mode-options">
+    <a href="/p/{{ project_id }}"{% if verified_mode %} aria-current="page"{% endif %}>Verified scan</a>
+    <a href="/p/{{ project_id }}/evidence"{% if headers_mode %} aria-current="page"{% endif %}>Check headers</a>
+  </div>
+</nav>

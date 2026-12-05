@@ -1,0 +1,3 @@
+A02 Security Misconfiguration	X02-01	X	Content Security Policy	Check enforced CSP script sources for broad allowances.	Limit script sources to those the page needs.
+A07 Authentication Failures	X07-01	X	Cookie attributes	Check attribute conflicts and the controls on designated session cookies.	Use Secure and HttpOnly for session cookies and choose a SameSite policy appropriate for the application.
+A02 Security Misconfiguration	X02-02	X	Referrer policy	Check whether the effective header permits full cross-origin referrers.	Choose a policy that suppresses cross-origin referrers or sends only the origin.
