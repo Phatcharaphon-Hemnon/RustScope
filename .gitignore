@@ -1,3 +1,8 @@
 /target/
 /state/
 /graphify-out/
+
+# Typst sources and archives containing them
+*.typ
+/docs/RustScope-Typst-Project.zip
+/docs/RustScope-Verification-Testing-Guide.zip
