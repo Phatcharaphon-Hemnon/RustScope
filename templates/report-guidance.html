@@ -3,8 +3,8 @@
   <h3>Why it matters</h3><p>{{ guidance.impact }}</p>
   <h3>How to fix it</h3><p>{{ guidance.fix }}</p>
   <h3>How to verify the fix</h3>
-  {% if pasted %}<p>Capture fresh headers from the same resource after deployment and paste them into Check headers with the same context. {{ guidance.retest }}</p>
-  {% else %}<p>Use Verified scan on the same resource and policy with fresh release evidence. {{ guidance.retest }}</p>{% endif %}
+  {% if pasted %}<p>Capture fresh headers from the same resource after deployment and paste them into Header Review with the same context. {{ guidance.retest }}</p>
+  {% else %}<p>Use Live Assessment on the same resource and policy with fresh release evidence. {{ guidance.retest }}</p>{% endif %}
 </section>
 {% endif %}
 {% if insufficient %}

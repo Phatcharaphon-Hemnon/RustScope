@@ -4,12 +4,13 @@
 {% block content %}
 <header class="page-head">
   <h1 class="dashboard-heading">Projects</h1>
+  <a class="button" href="/sample-report.pdf">View sample report (PDF)</a>
 </header>
 <div class="layout home-layout">
   <section class="panel" aria-labelledby="project-list">
     <h2 id="project-list">Project list</h2>
     {% if projects.is_empty() %}
-    <p class="empty">No projects yet.</p>
+    <p class="empty">No projects yet. Create a project to review headers or assess a site you control.</p>
     {% else %}
     <table class="project-list">
       <thead><tr><th scope="col">Project</th><th scope="col">Mode</th><th scope="col">Scope status</th><th scope="col">Scope expiry</th></tr></thead>
@@ -19,7 +20,7 @@
       <tr>
         <th scope="row"><a href="/p/{{ p.id }}">{{ p.name }}</a>{% if !p.demo %}<code class="project-scope">{{ p.base }}</code>{% endif %}</th>
         <td data-label="Mode">{% if p.demo %}Offline demo{% else %}Live{% endif %}</td>
-        <td data-label="Scope status">{% if p.expires <= now %}<span class="pending">Expired</span>{% elif p.verified %}<span class="verified">Verified</span>{% else %}<span class="pending">Awaiting verification</span>{% endif %}</td>
+        <td data-label="Scope status">{% if p.expires <= now %}<span class="status-pill pending" data-status="expired">Expired</span>{% elif p.verified %}<span class="status-pill verified" data-status="verified">Verified</span>{% else %}<span class="status-pill pending" data-status="pending">Site Control Pending</span>{% endif %}</td>
         <td data-label="Scope expiry"><details><summary>{{ crate::ui::utc_date(p.expires) }}</summary><code>{{ p.expires }}</code> Unix seconds</details></td>
       </tr>
       {% endfor %}
@@ -47,7 +48,6 @@
       </details>
       <button class="primary">Create project</button>
     </form>
-    <p><a href="/sample-report.pdf">View sample report (PDF)</a> · Demo data</p>
     </div>
   </details>
 

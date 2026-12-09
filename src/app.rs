@@ -13,7 +13,7 @@ use axum::{
     extract::{DefaultBodyLimit, Request, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
-    response::{IntoResponse, Response},
+    response::{Html, IntoResponse, Response},
     routing::{get, post},
 };
 use projects::{catalog_page, create, home, member, project, verify};
@@ -35,7 +35,17 @@ type Shared = Arc<App>;
 struct Error(StatusCode, &'static str);
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
-        (self.0, self.1).into_response()
+        let (title, destination, back) = match self.0 {
+            StatusCode::UNAUTHORIZED => ("Sign in required", "/login", "Back to Sign In"),
+            StatusCode::FORBIDDEN => ("Access denied", "/", "Back to Projects"),
+            StatusCode::NOT_FOUND => ("Page not found", "/", "Back to Projects"),
+            StatusCode::METHOD_NOT_ALLOWED => ("Action unavailable", "/", "Back to Projects"),
+            _ => ("Request could not be completed", "/", "Back to Projects"),
+        };
+        match crate::ui::error_page(self.0.as_u16(), title, self.1, destination, back) {
+            Ok(page) => (self.0, Html(page)).into_response(),
+            Err(_) => (self.0, self.1).into_response(),
+        }
     }
 }
 impl From<anyhow::Error> for Error {
@@ -85,6 +95,24 @@ async fn guard(State(app): State<Shared>, req: Request, next: Next) -> Response 
         return denied().into_response();
     }
     let mut res = next.run(req).await;
+    if res.status().is_client_error()
+        && !res
+            .headers()
+            .get("content-type")
+            .is_some_and(|value| value.as_bytes().starts_with(b"text/html"))
+    {
+        let status = res.status();
+        let message = match status {
+            StatusCode::PAYLOAD_TOO_LARGE => {
+                "The submission is too large. Open the form and reduce the amount of evidence."
+            }
+            StatusCode::UNSUPPORTED_MEDIA_TYPE => {
+                "Open the form and submit it using the page’s action."
+            }
+            _ => "Open the page and check the input before trying again.",
+        };
+        res = Error(status, message).into_response();
+    }
     for (k, v) in [
         ("cache-control", "no-store"),
         ("content-language", "en"),
@@ -188,8 +216,16 @@ pub async fn run() -> anyhow::Result<()> {
             "/p/{id}/evidence",
             get(evidence::page).post(evidence::analyze),
         )
+        .route("/p/{id}/evidence/{review}", get(evidence::report))
         .route("/p/{id}/s/{sid}", get(report))
         .route("/p/{id}/s/{sid}/review", post(review))
+        .fallback(async || Error(StatusCode::NOT_FOUND, "This page may have moved."))
+        .method_not_allowed_fallback(async || {
+            Error(
+                StatusCode::METHOD_NOT_ALLOWED,
+                "Open the page for the action you want to take.",
+            )
+        })
         .layer(DefaultBodyLimit::max(1024 * 1024))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app.clone());

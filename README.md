@@ -11,7 +11,7 @@ docker compose up --build -d
 ```
 
 1. Open **http://localhost:3100** and select **Create account**. Choose a username and a password of at least 12 characters and up to 256 bytes. RustScope signs you in automatically.
-2. Enter a **Target URL** and project name. Publish the verification file with the displayed code, then select **Check verification**. Select **Start scan** and wait for the report. Use **Print / Save PDF** to open the full report.
+2. Enter a **Target URL** and project name. Publish the verification file with the displayed code, then select **Confirm Site Control**. Select **Run Assessment** and wait for the report. Use **Print / Save PDF** to open the full report.
 
 View logs with `docker compose logs -f`. Stop with `docker compose down`. The named volume retains accounts, the SQLite database, and its encryption key. Run one RustScope instance per volume. After changing the code, rerun `docker compose up --build -d` to rebuild and restart with the same state.
 
@@ -67,9 +67,9 @@ The test runner enables `RUSTSCOPE_DEMO=1` for its temporary instance and submit
 
 The two sample PDFs show why a 403 cannot close the issue and what evidence finally closed it. Other findings, including the unchanged package risks, have independent outcomes. [403 report](examples/reports/forbidden.pdf) · [Verified fix report](examples/reports/fixed.pdf)
 
-## Analyze pasted response headers
+## Header Review
 
-Open a project you own, select **Check headers**, then use **Analyze response headers**. Enter the final URL, HTTP status, and headers from the browser’s Network panel. Use one field per line, including repeated fields. RustScope evaluates the submitted text and context with zero outbound HTTP or DNS requests. The project can still be awaiting domain verification. Live scans require separate scope verification.
+Open a project you own, select **Header Review**, then use **Review Headers**. The form shows the saved **Project URL**. In the browser’s Network panel, select the request whose URL matches it. If the page redirects, select the original request. Paste that request’s HTTP status and response headers. Use one field per line, including repeated fields. RustScope evaluates the submitted text and context with zero outbound HTTP or DNS requests. Header Review is available while the project shows **Site Control Pending**. Live Assessment requires separate site control confirmation.
 
 | Rule | OWASP mapping | When it applies and what it checks |
 |---|---|---|
@@ -83,7 +83,7 @@ Open a project you own, select **Check headers**, then use **Analyze response he
 
 Include `Content-Type` for the two HTML checks. Mark the supported headers complete only if you checked the original response and included every supported field present. Omitted headers in a partial submission produce insufficient evidence where their absence would affect the decision. Leave sensitivity as **Unknown** when you cannot establish it. Replace cookie values with placeholders before pasting and list session cookie names separated by spaces. Reports show field numbers and attribute observations without cookie names or values.
 
-The report labels results **User-provided evidence** and counts rules with a pass or finding out of seven available rules. Use **Print / Save PDF** to retain a copy. In the browser print dialog, choose **A4** and turn off **Headers and footers** (usually under **More settings**) to omit the browser’s URL and timestamp. The report is readable with background graphics disabled. Imported evidence stays outside live scan history and verified-fix workflows.
+The report labels results **User-provided evidence** and counts rules with a pass or finding out of seven available rules. Use **Print / Save PDF** to retain a copy. In the browser print dialog, choose **A4** and turn off **Headers and footers** (usually under **More settings**) to omit the browser’s URL and timestamp. The report is readable with background graphics disabled. Project owners can reopen successful reviews from **Header Review History**. RustScope saves the redacted target, status, time, and sanitized outcomes. These reports stay outside Live Assessment history, comparisons, and verified-fix workflows.
 
 For a live scan, verify the project with the challenge file or publish the displayed challenge as a DNS TXT record. DNS verification uses the server’s configured resolver. Both methods authorize only the project’s configured scope and expiry.
 

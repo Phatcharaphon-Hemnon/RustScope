@@ -6,6 +6,7 @@
       <h1 id="header-report-title">Response Header Report</h1>
     </div>
     <div class="report-controls no-print">
+      <a class="button" href="/p/{{ project.id }}/evidence">Review another response</a>
       <button data-print hidden>Print / Save PDF</button>
       <noscript>Use your browser’s Print command to save a PDF.</noscript>
     </div>
@@ -44,7 +45,7 @@
         <li class="header-rule" data-rule="{{ rule.id }}" data-short="{{ row.short() }}">
           <div class="header-rule-core">
             <h4><code>{{ rule.id }}</code> {{ rule.name }} <small class="header-category-print print-only">· {{ rule.category }}{% if show_severity %} · Severity {{ rule.severity }}{% endif %}</small></h4>
-            <p class="header-rule-status" data-outcome="{{ "{:?}"|format(outcome) }}">{{ outcome.label() }}</p>
+            <p class="header-rule-status outcome-badge" data-outcome="{{ "{:?}"|format(outcome) }}">{{ outcome.label() }}</p>
             <p class="header-reason">{% call technical(row.reason) %}</p>
           </div>
           {% if outcome.label() == "Insufficient evidence" %}
@@ -52,13 +53,13 @@
           {% endif %}
           <details class="header-rule-detail"{% if finding %} open{% endif %}>
             <summary>Details for {{ rule.name }}</summary>
-            <p class="header-rule-category">{{ rule.category }}{% if show_severity %} · Severity {{ rule.severity }}{% endif %}</p>
+            <p class="header-rule-category">{{ rule.category }}{% if show_severity %} · <span data-severity="{{ rule.severity }}">Severity {{ rule.severity }}</span>{% endif %}</p>
             {% for line in row.remaining %}<p class="header-extra-reason">{% call technical(line) %}</p>{% endfor %}
             {% if finding %}
             <div class="header-finding-details">
               <p><strong>Why it matters</strong> {% call technical(guidance.impact) %}</p>
               <p><strong>How to fix it</strong> {% call technical(guidance.fix) %}</p>
-              <p><strong>How to verify the fix</strong> Capture fresh headers from the same resource after deployment and paste them into Check headers with the same context. {% call technical(guidance.retest) %}</p>
+              <p><strong>How to verify the fix</strong> Capture fresh headers from the same resource after deployment and paste them into Header Review with the same context. {% call technical(guidance.retest) %}</p>
             </div>
             {% endif %}
           </details>
@@ -69,5 +70,4 @@
     {% endif %}
     {% endfor %}
   </section>
-  <p class="header-report-back no-print"><a href="/p/{{ project.id }}/evidence">Analyze another response</a></p>
 </article>

@@ -122,6 +122,7 @@ pub(super) async fn scan(
                 &p,
                 "owner",
                 &[],
+                &[],
                 &s,
                 request,
                 ui::Feedback {
@@ -162,10 +163,12 @@ pub(super) async fn report(
         .position(|v| v.id == sid)
         .ok_or_else(denied)?;
     let reviews = app.store.reviews(&s.user, &id, &sid).await?;
+    let full = query.view.as_deref() == Some("full");
+    let findings = query.show.as_deref() == Some("findings");
     let view = ui::ReportView {
-        full: query.view.as_deref() == Some("full"),
-        findings_only: query.view.as_deref() != Some("full")
-            && query.show.as_deref() == Some("findings"),
+        full,
+        findings_only: !full && findings,
+        return_to_findings: full && findings,
     };
     let scan = &history[index];
     let rounds = &history[..=index];

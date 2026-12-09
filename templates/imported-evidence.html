@@ -1,38 +1,38 @@
 {% extends "base.html" %}
 {% block account %}{% let navigation = "projects" %}{% include "account.html" %}{% endblock %}
-{% block title %}{% if report.is_some() %}Response Header Report{% else %}Analyze response headers{% endif %} · RustScope{% endblock %}
+{% block title %}{% if report.is_some() %}Response Header Report{% else %}Review Headers{% endif %} · RustScope{% endblock %}
 {% block content %}
-<nav class="no-print" aria-label="Breadcrumb"><a href="/">Projects</a> / <a href="/p/{{ project.id }}">{{ project.name }}</a></nav>
 {% if let Some(result) = report %}
+<a class="back-link no-print" href="/p/{{ project.id }}?section=header-history">Back to Header Review History</a>
 {% include "header-report.html" %}
 {% else %}
+<a class="back-link" href="/p/{{ project.id }}">Back to Assessment</a>
 {% let project_id = project.id %}{% let headers_mode = true %}{% let verified_mode = false %}{% include "assessment-mode.html" %}
 <section class="panel workflow">
-<header class="workflow-heading"><h1>Check headers</h1><p>Paste response headers from your browser to check them.</p></header>
+<header class="workflow-heading"><h1>Header Review</h1><p>Paste response headers captured from this project URL.</p></header>
 <div class="workflow-help">
   <details><summary>Find response headers in Firefox</summary>
-    <p>Press F12, open Network, and reload the page. Select the document request and open Response Headers. Copy the response status, final URL, and supported fields.</p>
-    <pre class="evidence-block">Illustrative response from https://example.org/download
-HTTP 200
-Content-Type: application/pdf
-X-Content-Type-Options: nosniff
-Strict-Transport-Security: max-age=31536000</pre>
-  </details>
-  <details><summary>{{ rules.len() }} rules are available</summary>
+    <p>Open <strong>Network</strong> with <kbd>F12</kbd>, then reload. Find the displayed Project URL in the request list. If the page redirects, select the original request when reviewing the original URL. Copy its HTTP status and response headers.</p>
+    <p><strong>{{ rules.len() }} rules are available</strong></p>
     <ul>{% for rule in rules %}<li><code>{{ rule.id }}</code> {{ rule.name }}</li>{% endfor %}</ul>
   </details>
 </div>
-{% if !error.is_empty() %}<p class="form-error" role="alert" tabindex="-1" autofocus>{{ error }}. Paste the response headers again before retrying.</p>{% endif %}
+{% if !error.is_empty() %}<p class="form-error" id="header-review-error" role="alert" tabindex="-1" autofocus>{{ error }}. Paste the response headers again before retrying.</p>{% endif %}
 <form action="/p/{{ project.id }}/evidence" method="post" class="stack">
 <input type="hidden" name="csrf" value="{{ session.csrf }}">
-<label>Final URL <input name="url" type="url" maxlength="2048" placeholder="https://example.org/" value="{{ fields.value("url", "") }}" required></label>
-<label>HTTP status <input name="status" type="number" min="100" max="599" placeholder="200" value="{{ fields.value("status", "") }}" required></label>
-<label>Response headers <textarea name="headers" rows="5" maxlength="16384" aria-describedby="headers-hint" placeholder="Strict-Transport-Security: max-age=31536000"></textarea></label>
-<p id="headers-hint">Use one field per line, including repeated fields. Include Content-Type, Strict-Transport-Security, X-Content-Type-Options, Content-Security-Policy, Content-Security-Policy-Report-Only, X-Frame-Options, Set-Cookie, Referrer-Policy, and Cache-Control when present. Replace cookie values with placeholders and leave out credentials and tokens.</p>
-<label class="check"><input type="checkbox" name="complete" value="on"{% if fields.value("complete", "") == "on" %} checked{% endif %}> I checked the original response and included every supported header that was present</label>
+<div class="header-fields">
+<label>Project URL <textarea id="project-url" class="technical-input" rows="2" readonly>{{ project.base }}</textarea></label>
+<label>HTTP status <input class="technical-input" name="status" type="number" min="100" max="599" placeholder="200" value="{{ fields.value("status", "") }}" required{% if error.starts_with("Enter an HTTP status") %} aria-invalid="true" aria-errormessage="header-review-error"{% endif %}></label>
+</div>
+<label>Response headers <textarea name="headers" rows="6" maxlength="16384" aria-describedby="headers-hint" spellcheck="false" autocapitalize="none" placeholder="Content-Type: text/html&#10;Strict-Transport-Security: max-age=31536000&#10;X-Content-Type-Options: nosniff"></textarea></label>
+<p class="hint" id="headers-hint">Paste one field per line, including repeated fields. Replace cookie values with placeholders and leave out credentials and tokens.</p>
+<details class="advanced-options"{% if !error.is_empty() %} open{% endif %}>
+<summary>Advanced Options</summary>
+<div class="stack">
+<label class="check"><input type="checkbox" name="complete" value="on"{% if fields.value("complete", "") == "on" %} checked{% endif %}> I included every supported header present in the response</label>
 <label class="check"><input type="checkbox" name="download" value="on"{% if fields.value("download", "") == "on" %} checked{% endif %}> The response is a download</label>
 <label>Session cookie names (optional) <input name="session_cookies" maxlength="1024" value="{{ fields.value("session_cookies", "") }}" aria-describedby="session-cookies-hint"></label>
-<p id="session-cookies-hint">Separate names with spaces. Include only cookies that carry a session.</p>
+<p class="hint" id="session-cookies-hint">Separate session cookie names with spaces.</p>
 <label>Sensitive or authenticated response
 <select name="sensitivity">
 <option value="">Unknown</option>
@@ -40,7 +40,9 @@ Strict-Transport-Security: max-age=31536000</pre>
 <option value="no"{% if fields.value("sensitivity", "") == "no" %} selected{% endif %}>No</option>
 </select>
 </label>
-<button class="primary">Analyze response headers</button>
+</div>
+</details>
+<button class="primary">Review Headers</button>
 </form>
 </section>
 {% endif %}

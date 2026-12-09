@@ -122,7 +122,7 @@ pub(super) fn for_rule(rule: &Rule, pasted: bool) -> Guidance<'_> {
         fix,
         retest: expected,
         collect: if !pasted && matches!(rule.id, "A02-01" | "A02-02") {
-            "Use Verified scan on the same resource and policy. Make sure a successful final response is reachable by the collector."
+            "Use Live Assessment on the same resource and policy. Make sure a successful final response is reachable by the collector."
         } else {
             collect
         },

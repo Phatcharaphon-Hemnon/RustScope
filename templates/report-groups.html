@@ -4,7 +4,7 @@
 {% let insufficient = group.insufficient() %}
 {% let pasted = false %}
 <details class="result" id="rule-{{ rule.id }}" data-rule="{{ rule.id }}"{% if view.full || finding %} open{% endif %}>
-<summary><strong>{{ rule.id }} {% if finding %}{{ guidance.title }}{% else %}{{ rule.name }}{% endif %}</strong><span>{{ group.summary }}</span>{% if finding && crate::ui::rated(rule) %}<span class="severity">Severity {{ rule.severity }}</span>{% endif %}</summary>
+<summary><strong>{{ rule.id }} {% if finding %}{{ guidance.title }}{% else %}{{ rule.name }}{% endif %}</strong><span>{{ group.summary }}</span>{% if finding && crate::ui::rated(rule) %}<span class="severity" data-severity="{{ rule.severity }}">Severity {{ rule.severity }}</span>{% endif %}</summary>
 <p class="result-source">{{ rule.category }} · {% if rule.id == "A03-01" || rule.id == "A03-02" %}Release Cargo.lock{% elif rule.id == "A02-01" || rule.id == "A02-02" %}Collected response headers{% else %}Collected HTML{% endif %}</p>
 {% for (index,obs) in group.observations %}{% include "report-result.html" %}{% endfor %}
 {% include "report-guidance.html" %}
