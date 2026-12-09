@@ -1,16 +1,20 @@
 mod checks;
 
-use super::{Answer, Error, Fields, Shared, field, mutation, projects::owner, session};
-use crate::{domain::Outcome, model::Policy, scope::HttpEvidence, ui, web};
+use super::{Answer, Error, Fields, Shared, denied, field, mutation, projects::owner, session};
+use crate::{
+    domain::Outcome,
+    model::{HeaderReview, Policy},
+    scope::{HttpEvidence, parse_resource},
+    ui, web,
+};
 use axum::{
     Form,
     extract::{Path, State, rejection::FormRejection},
     http::{HeaderMap, StatusCode},
-    response::{Html, IntoResponse, Response},
+    response::{Html, IntoResponse, Redirect, Response},
 };
 use checks::{CACHE, CONTENT_TYPE, COOKIE, CSP, REFERRER, REPORT_ONLY, XFO};
 use std::collections::BTreeMap;
-use url::Url;
 
 const MAX_HEADERS: usize = 16 * 1024;
 const HSTS: &str = "strict-transport-security";
@@ -37,15 +41,14 @@ pub(super) async fn analyze(
     let Form(form) = form.map_err(|error| Error(error.status(), "Invalid response header form"))?;
     let session = mutation(&app, &headers, &form)?;
     let project = owner(&app, &session, &id).await?;
-    match assess(&form) {
-        Ok(report) => Ok(Html(ui::imported_evidence(
-            &project,
-            &session,
-            Some(report),
-            "",
-            None,
-        )?)
-        .into_response()),
+    match assess(&project.base, &form) {
+        Ok(report) => {
+            let review = app
+                .store
+                .save_header_review(&session.user, &id, &report)
+                .await?;
+            Ok(Redirect::to(&format!("/p/{id}/evidence/{review}")).into_response())
+        }
         Err(error) => Ok((
             StatusCode::BAD_REQUEST,
             Html(ui::imported_evidence(
@@ -60,19 +63,25 @@ pub(super) async fn analyze(
     }
 }
 
-fn final_url(input: &str) -> Result<Url, &'static str> {
-    let mut url = Url::parse(input).map_err(|_| "Enter the final HTTP or HTTPS URL")?;
-    if input.len() > 2048
-        || !matches!(url.scheme(), "http" | "https")
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
-        return Err("Enter the final HTTP or HTTPS URL without credentials");
-    }
-    url.set_query(None);
-    url.set_fragment(None);
-    Ok(url)
+pub(super) async fn report(
+    State(app): State<Shared>,
+    Path((id, review)): Path<(String, i64)>,
+    headers: HeaderMap,
+) -> Answer<Html<String>> {
+    let session = session(&app, &headers)?;
+    let project = owner(&app, &session, &id).await?;
+    let report = app
+        .store
+        .header_review(&session.user, &id, review)
+        .await
+        .map_err(|_| denied())?;
+    Ok(Html(ui::imported_evidence(
+        &project,
+        &session,
+        Some(report),
+        "",
+        None,
+    )?))
 }
 
 fn response_status(value: &str) -> Option<u16> {
@@ -84,9 +93,6 @@ fn response_status(value: &str) -> Option<u16> {
 
 fn retained_fields(form: &Fields) -> Fields {
     let mut retained = Fields::new();
-    if let Ok(url) = final_url(field(form, "url")) {
-        retained.insert("url".into(), url.to_string());
-    }
     if let Some(status) = response_status(field(form, "status")) {
         retained.insert("status".into(), status.to_string());
     }
@@ -108,8 +114,8 @@ fn retained_fields(form: &Fields) -> Fields {
     retained
 }
 
-fn assess(form: &Fields) -> Result<ui::ImportedEvidence, &'static str> {
-    let url = final_url(field(form, "url"))?;
+fn assess(project_url: &str, form: &Fields) -> Result<HeaderReview, &'static str> {
+    let url = parse_resource(project_url).map_err(|_| "This project’s stored URL is invalid")?;
     let status =
         response_status(field(form, "status")).ok_or("Enter an HTTP status from 100 to 599")?;
     let raw = form.get("headers").map_or("", String::as_str);
@@ -214,7 +220,7 @@ fn assess(form: &Fields) -> Result<ui::ImportedEvidence, &'static str> {
             field(form, "sensitivity"),
         ))
         .collect();
-    Ok(ui::ImportedEvidence {
+    Ok(HeaderReview {
         target: web::redacted_location(&url),
         status,
         assessed_at: crate::auth::now(),
@@ -227,18 +233,16 @@ mod tests {
     use super::*;
     use crate::domain::{Observation, catalog, extensions, imported_header_rules};
 
+    const TARGET: &str = "https://example.invalid/private";
+
     fn form(headers: &str) -> Fields {
         Fields::from([
-            (
-                "url".into(),
-                "https://example.invalid/private?secret=hidden#secret".into(),
-            ),
             ("status".into(), "200".into()),
             ("headers".into(), headers.into()),
         ])
     }
 
-    fn result<'a>(report: &'a ui::ImportedEvidence, id: &str) -> &'a Observation {
+    fn result<'a>(report: &'a HeaderReview, id: &str) -> &'a Observation {
         report
             .observations
             .iter()
@@ -250,7 +254,7 @@ mod tests {
     fn assesses_only_supported_headers_and_treats_omissions_conservatively() {
         let mut form = form("x-CoNtEnT-tYpE-oPtIoNs: NoSnIfF");
         form.insert("download".into(), "on".into());
-        let report = assess(&form).unwrap();
+        let report = assess(TARGET, &form).unwrap();
         let rules = imported_header_rules();
         assert_eq!(rules.len(), 7);
         assert_eq!(report.observations.len(), rules.len());
@@ -283,11 +287,11 @@ mod tests {
         assert!(!report.target.contains("private") && !report.target.contains("secret"));
         form.insert("complete".into(), "on".into());
         assert_eq!(
-            result(&assess(&form).unwrap(), "A02-02").outcome,
+            result(&assess(TARGET, &form).unwrap(), "A02-02").outcome,
             Outcome::Finding
         );
         form.insert("status".into(), "403".into());
-        let report = assess(&form).unwrap();
+        let report = assess(TARGET, &form).unwrap();
         assert_eq!(result(&report, "A02-01").outcome, Outcome::Insufficient);
         assert_eq!(result(&report, "A02-02").outcome, Outcome::Insufficient);
     }
@@ -340,7 +344,7 @@ mod tests {
                 "cOnTeNt-TyPe: TEXT/HTML; charset=utf-8\n{headers}"
             ));
             form.insert("complete".into(), "on".into());
-            let report = assess(&form).unwrap();
+            let report = assess(TARGET, &form).unwrap();
             let observed = result(&report, "X02-01");
             assert_eq!(observed.outcome, expected, "{headers}");
             assert!(observed.observed.contains(message), "{}", observed.observed);
@@ -383,12 +387,12 @@ mod tests {
         ] {
             let mut form = form(&format!("Content-Type: text/html\n{headers}"));
             form.insert("complete".into(), "on".into());
-            let report = assess(&form).unwrap();
+            let report = assess(TARGET, &form).unwrap();
             let observed = result(&report, "A02-05");
             assert_eq!(observed.outcome, expected, "{headers}");
             assert!(observed.observed.contains(message), "{}", observed.observed);
         }
-        let report = assess(&form("Content-Type: application/json")).unwrap();
+        let report = assess(TARGET, &form("Content-Type: application/json")).unwrap();
         assert_eq!(result(&report, "A02-05").outcome, Outcome::Na);
         assert_eq!(result(&report, "X02-01").outcome, Outcome::Na);
     }
@@ -399,7 +403,7 @@ mod tests {
             "sEt-CoOkIe: SID=FIRST_SECRET; Expires=Wed, 21 Oct 2030 07:28:00 GMT; Secure; HTTPOnly; SameSite=Lax\r\nSET-COOKIE: prefs=SECOND_SECRET\r\nSet-Cookie: tracking=THIRD_SECRET; SameSite=None\r\nSet-Cookie: malformed FOURTH_SECRET",
         );
         form.insert("session_cookies".into(), "SID".into());
-        let report = assess(&form).unwrap();
+        let report = assess(TARGET, &form).unwrap();
         let cookie = result(&report, "X07-01");
         assert_eq!(cookie.outcome, Outcome::Finding);
         let lines: Vec<_> = cookie.observed.lines().collect();
@@ -410,9 +414,8 @@ mod tests {
         assert!(lines[3].contains("Insufficient evidence"));
         assert!(!format!("{:?}", report.observations).contains("_SECRET"));
         assert!(!cookie.observed.contains("SID") && !cookie.observed.contains("prefs"));
-        form.insert("url".into(), "http://example.invalid".into());
         assert!(
-            result(&assess(&form).unwrap(), "X07-01")
+            result(&assess("http://example.invalid", &form).unwrap(), "X07-01")
                 .observed
                 .contains("over HTTP")
         );
@@ -420,9 +423,10 @@ mod tests {
 
     #[test]
     fn referrer_uses_the_last_recognized_token_and_cache_requires_context() {
-        let report = assess(&form(
-            "rEfErReR-PoLiCy: unsafe-url, unknown\nCACHE-CONTROL: public",
-        ))
+        let report = assess(
+            TARGET,
+            &form("rEfErReR-PoLiCy: unsafe-url, unknown\nCACHE-CONTROL: public"),
+        )
         .unwrap();
         assert_eq!(result(&report, "X02-02").outcome, Outcome::Finding);
         assert_eq!(result(&report, "A02-06").outcome, Outcome::Insufficient);
@@ -459,7 +463,7 @@ mod tests {
                 "Referrer-Policy: unsafe-url\nREFERRER-POLICY: strict-origin, future\n{headers}"
             ));
             form.insert("sensitivity".into(), "yes".into());
-            let report = assess(&form).unwrap();
+            let report = assess(TARGET, &form).unwrap();
             assert_eq!(result(&report, "X02-02").outcome, Outcome::Passed);
             assert_eq!(result(&report, "A02-06").outcome, outcome, "{headers}");
             assert!(result(&report, "A02-06").observed.contains(message));

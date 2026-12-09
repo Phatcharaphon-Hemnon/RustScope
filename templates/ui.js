@@ -21,6 +21,17 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   const find = selector => document.querySelector(selector);
+  const account = find(".account");
+  if (account) {
+    account.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || !account.open) return;
+      account.open = false;
+      account.querySelector("summary").focus();
+    });
+    document.addEventListener("click", event => {
+      if (!account.contains(event.target)) account.open = false;
+    });
+  }
   for (const options of document.querySelectorAll(".scan-options")) {
     options.addEventListener("invalid", () => { options.open = true; }, true);
   }
@@ -75,6 +86,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!entry.hidden) visible++;
       }
       find("#no-rules").hidden = visible > 0;
+      find("#catalog-status").textContent = `${visible} of ${entries.length} rules`;
     }
     filters.hidden = false;
     filters.addEventListener("input", filter);

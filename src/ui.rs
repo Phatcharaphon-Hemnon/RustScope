@@ -6,7 +6,7 @@ use crate::{
         Change, ChangeStatus, Observation, Outcome, Round, Rule, catalog, compare, extensions,
         imported_header_rules,
     },
-    model::{Project, Review, Scan},
+    model::{HeaderReview, Project, Review, Scan},
     scope::{Scope, safe_url},
     web::redacted_location,
 };
@@ -22,6 +22,33 @@ mod filters {
     pub fn legacy_evidence(value: impl AsRef<str>, _: &dyn Values) -> askama::Result<String> {
         Ok(crate::legacy_evidence::evidence(value.as_ref()))
     }
+}
+
+#[derive(Template)]
+#[template(path = "error.html")]
+struct ErrorPage<'a> {
+    status: u16,
+    title: &'a str,
+    message: &'a str,
+    destination: &'a str,
+    back: &'a str,
+}
+
+pub(crate) fn error_page(
+    status: u16,
+    title: &str,
+    message: &str,
+    destination: &str,
+    back: &str,
+) -> askama::Result<String> {
+    ErrorPage {
+        status,
+        title,
+        message,
+        destination,
+        back,
+    }
+    .render()
 }
 
 #[derive(Template)]
@@ -136,6 +163,7 @@ struct ProjectPage<'a> {
     feedback: Feedback<'a>,
     active: bool,
     scans: &'a [Scan],
+    header_reviews: &'a [(i64, HeaderReview)],
     session: &'a Session,
     request_id: &'a str,
     section: &'static str,
@@ -147,6 +175,7 @@ pub fn project(
     p: &Project,
     role: &str,
     scans: &[Scan],
+    header_reviews: &[(i64, HeaderReview)],
     session: &Session,
     request_id: &str,
     feedback: Feedback<'_>,
@@ -169,6 +198,7 @@ pub fn project(
     };
     let section = match feedback.section {
         "history" => "history",
+        "header-history" if owner => "header-history",
         "members" if owner => "members",
         "scan" if work_section == "scan" => "scan",
         "verification" if work_section == "verification" => "verification",
@@ -204,6 +234,7 @@ pub fn project(
         feedback,
         active: scope.is_some(),
         scans,
+        header_reviews,
         session,
         request_id,
         evidence,
@@ -213,14 +244,15 @@ pub fn project(
     .render()?)
 }
 
-pub struct ImportedEvidence {
-    pub target: String,
-    pub status: u16,
-    pub assessed_at: i64,
-    pub observations: Vec<Observation>,
-}
+impl HeaderReview {
+    fn counts(&self) -> OutcomeCounts {
+        let mut counts = OutcomeCounts::default();
+        for observation in &self.observations {
+            counts.record(observation.outcome);
+        }
+        counts
+    }
 
-impl ImportedEvidence {
     fn origin(&self) -> &str {
         self.target
             .split_once(" (path/")
@@ -240,7 +272,7 @@ impl ImportedEvidence {
 struct ImportedEvidencePage<'a> {
     project: &'a Project,
     session: &'a Session,
-    report: Option<ImportedEvidence>,
+    report: Option<HeaderReview>,
     rules: Vec<Rule>,
     error: &'a str,
     fields: Feedback<'a>,
@@ -312,16 +344,13 @@ fn header_text(value: &str) -> Vec<(&str, bool)> {
 pub fn imported_evidence(
     project: &Project,
     session: &Session,
-    report: Option<ImportedEvidence>,
+    report: Option<HeaderReview>,
     error: &str,
     values: Option<&Fields>,
 ) -> anyhow::Result<String> {
-    let mut counts = OutcomeCounts::default();
-    if let Some(report) = &report {
-        for observation in &report.observations {
-            counts.record(observation.outcome);
-        }
-    }
+    let counts = report
+        .as_ref()
+        .map_or_else(OutcomeCounts::default, HeaderReview::counts);
     Ok(ImportedEvidencePage {
         project,
         session,
@@ -405,6 +434,7 @@ fn rated(rule: &Rule) -> bool {
 pub struct ReportView {
     pub full: bool,
     pub findings_only: bool,
+    pub return_to_findings: bool,
 }
 
 #[derive(Template)]
@@ -941,6 +971,7 @@ mod tests {
             &p,
             "viewer",
             &[],
+            &[],
             &session(),
             "request",
             Feedback::default(),
@@ -950,7 +981,16 @@ mod tests {
         assert!(!viewer.contains("/verify"));
         assert!(!viewer.contains("/member"));
         assert!(!viewer.contains("catalog-entry\" data-id"));
-        let owner = project(&p, "owner", &[], &session(), "request", Feedback::default()).unwrap();
+        let owner = project(
+            &p,
+            "owner",
+            &[],
+            &[],
+            &session(),
+            "request",
+            Feedback::default(),
+        )
+        .unwrap();
         assert!(owner.contains(&p.challenge));
         assert!(owner.contains("/verify"));
 
@@ -1077,6 +1117,7 @@ mod tests {
         let full = render(ReportView {
             full: true,
             findings_only: false,
+            return_to_findings: false,
         });
         assert!(
             full.select(&Selector::parse("article details:not([open])").unwrap())
@@ -1086,6 +1127,7 @@ mod tests {
         let findings = render(ReportView {
             full: false,
             findings_only: true,
+            return_to_findings: false,
         });
         assert_eq!(findings.select(&observations).count(), 1);
         assert_eq!(findings.select(&badges).count(), 2);
@@ -1153,6 +1195,7 @@ mod tests {
             ReportView {
                 findings_only: true,
                 full: false,
+                return_to_findings: false,
             },
         )
         .unwrap();
@@ -1201,8 +1244,16 @@ mod tests {
         p.verified = true;
         scan.results = crate::dependencies::evaluate(None);
         let selector = |expression| Selector::parse(expression).unwrap();
-        let project =
-            project(&p, "owner", &[], &session(), "request", Feedback::default()).unwrap();
+        let project = project(
+            &p,
+            "owner",
+            &[],
+            &[],
+            &session(),
+            "request",
+            Feedback::default(),
+        )
+        .unwrap();
         assert!(project.contains("aria-describedby=\"lock-hint\""));
         for page in [project, preview(&p, &scan, &session()).unwrap()] {
             let html = Html::parse_document(&page);

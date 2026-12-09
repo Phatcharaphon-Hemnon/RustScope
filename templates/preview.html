@@ -2,8 +2,8 @@
 {% block account %}{% let navigation = "projects" %}{% include "account.html" %}{% endblock %}
 {% block title %}Readiness check · RustScope{% endblock %}
 {% block content %}
-<nav class="audit-nav"><a href="/p/{{ p.id }}?section=history">Back to history</a></nav>
-<h1>Scan readiness</h1>
+<a class="back-link" href="/p/{{ p.id }}?section=history">Back to Live Assessment History</a>
+<h1>Assessment readiness</h1>
 <p class="subtitle">{{ p.name }} · {{ scan.release }}</p>
 <section class="panel project-scope">
   <dl>
@@ -12,5 +12,5 @@
   </dl>
 
   {% include "scan-evidence.html" %}
-<a href="/p/{{ p.id }}?section=history">Back to history</a></section>
+</section>
 {% endblock %}

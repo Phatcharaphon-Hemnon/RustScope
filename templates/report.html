@@ -3,7 +3,11 @@
 {% block title %}Report {{ scan.release }} · RustScope{% endblock %}
 {% block refresh %}{% if pending %}<meta http-equiv="refresh" content="4">{% endif %}{% endblock %}
 {% block content %}
-<nav class="no-print" aria-label="Breadcrumb"><a href="/">Projects</a> / <a href="/p/{{ p.id }}?section=history">{{ p.name }}</a> / Report</nav>
+{% if view.full && !pending %}
+<a class="back-link no-print" href="/p/{{ p.id }}/s/{{ scan.id }}{% if view.return_to_findings %}?show=findings{% endif %}#results">Back to Report</a>
+{% else %}
+<a class="back-link no-print" href="/p/{{ p.id }}?section=history">Back to Live Assessment History</a>
+{% endif %}
 <article class="report-shell" data-status="{{ scan.status }}">
 {% if pending %}
 <section class="panel waiting" role="status" aria-live="polite">
@@ -12,33 +16,33 @@
 <p class="resource"><code>{% if pending_target.is_empty() %}{{ target }}{% else %}{{ pending_target }}{% endif %}</code></p>
 <progress aria-label="Scan in progress"></progress>
 <p class="hint">This page opens the report when the scan finishes.</p>
-<a href="/p/{{ p.id }}/s/{{ scan.id }}">Refresh report status</a>
+<a class="button no-print" href="/p/{{ p.id }}/s/{{ scan.id }}">Refresh report status</a>
 </section>
 {% else %}
 <header class="report-head">
 <div>
 <h1><span class="print-only">RustScope / </span>Assessment report</h1>
-<p class="subtitle">{{ p.name }} · {{ scan.release }} · {% if p.demo %}Offline demo{% else %}Verified URL scan{% endif %} · {{ crate::ui::scan_status(scan.status) }}</p>
+<p class="subtitle">{{ p.name }} · {{ scan.release }} · {% if p.demo %}Offline demo{% else %}Live Assessment{% endif %} <span class="status-badge" data-status="{{ scan.status }}">{{ crate::ui::scan_status(scan.status) }}</span></p>
 <p class="resource"><code>{{ target }}</code></p>
 {% if scan.observed_at > 0 %}<p>Assessed {{ crate::ui::utc_date(scan.observed_at) }}</p>{% elif scan.at > 0 %}<p>Scan started {{ crate::ui::utc_date(scan.at) }}</p>{% endif %}
 {% if let Some(prior) = previous %}<p><span class="print-only">Previous report {{ prior.release }}</span><a class="button no-print" href="/p/{{ p.id }}/s/{{ prior.id }}">Previous report · {{ prior.release }}</a></p>{% endif %}
 </div>
-<div class="no-print report-controls">{% if view.full && !view.findings_only %}<button data-print hidden>Print</button><noscript>Use your browser’s Print command.</noscript>{% else %}<a class="button" href="?view=full">Print / Save PDF</a>{% endif %}{% if view.full %} <a href="?{% if view.findings_only %}show=findings{% else %}show=all{% endif %}">Compact view</a>{% endif %}</div></header>
+<div class="no-print report-controls">{% if view.full %}<button data-print hidden>Print / Save PDF</button><noscript>Use your browser’s Print command.</noscript>{% else %}<a class="button" href="?view=full{% if view.findings_only %}&amp;show=findings{% endif %}">Print / Save PDF</a>{% endif %}</div></header>
 <p class="report-lead">{% if outcome_counts.findings > 0 %}Review the findings below for changes to make.{% else %}This scan recorded no automated findings.{% endif %}{% if outcome_counts.insufficient > 0 %} Some checks need more evidence.{% endif %}</p>
 {% let counts = outcome_counts %}{% include "report-counts.html" %}
 <nav class="sections no-print" aria-label="Report sections"><a href="#results" aria-current="location">Rule results</a><a href="#summary">Summary</a><a href="#compare">Changed items</a><a href="#reviews">Reviewer decisions</a></nav>
-<section class="panel" id="results">
+<section class="panel" id="results" aria-labelledby="assessment-results-title">
 <div class="section-title">
-<h2>Findings and rule results</h2>
-<nav class="view-switch no-print" aria-label="Rule results view">
+<h2 id="assessment-results-title">Findings and rule results</h2>
+<nav class="view-switch no-print" aria-label="Rule results view"{% if view.full %} hidden{% endif %}>
 <a class="button" href="?show=all{% if view.full %}&amp;view=full{% endif %}#results"{% if !view.findings_only %} aria-current="true"{% endif %}>All results</a>
 <a class="button" href="?show=findings{% if view.full %}&amp;view=full{% endif %}#results"{% if view.findings_only %} aria-current="true"{% endif %}>Findings only</a>
 </nav></div>
 
 {% include "report-groups.html" %}
 </section>
-<section class="panel" id="summary">
-<h2>Changes by item</h2>
+<section class="panel" id="summary" aria-labelledby="changes-summary-title">
+<h2 id="changes-summary-title">Changes by item</h2>
 <ul class="counts">{% for (status,n,first) in totals %}
   <li data-comparison-status="{{ "{:?}"|format(status) }}">
     {% if *n > 0 %}<a href="#change-{{ first }}"><strong>{{ n }}</strong>{{ status.label() }}</a>
@@ -50,21 +54,21 @@
 <ul class="severity-counts">{% for (severity,count) in severity_counts %}<li>{{ count }} {{ severity }}</li>{% endfor %}</ul>
 </details>{% endif %}
 </section>
-<section class="panel" id="compare">
-<h2>Changed items</h2>
+<section class="panel" id="compare" aria-labelledby="changed-items-title">
+<h2 id="changed-items-title">Changed items</h2>
 <p>A verified fix requires a passing result for the same item, with matching project, target, ruleset version, environment and policy.</p>
 {% if changes.is_empty() %}<p>No items to compare</p>{% else %}
 <table>
 <thead>
-<tr><th>Rule</th><th>Item</th><th>Change</th><th class="change-evidence">Evidence</th></tr>
+<tr><th scope="col">Rule</th><th scope="col">Item</th><th scope="col">Change</th><th scope="col" class="change-evidence">Evidence</th></tr>
 </thead>
 <tbody>{% for row in changes %}{% let change = row.change %}{% let observed = row.observations %}
 <tr id="change-{{ loop.index0 }}" data-rule="{{ change.rule }}" data-change="{{ "{:?}"|format(change.status) }}"><th scope="row">{{ change.rule }}</th><td data-label="Item"><code>{{ change.item }}</code></td><td data-label="Change"><span class="change-status" data-comparison-status="{{ "{:?}"|format(change.status) }}">{{ change.status.label() }}</span></td><td class="change-evidence" data-label="Evidence">{% if observed.is_empty() %}No current observation{% if let Some(reason) = row.rule_gap %}<p>Rule evidence gap: {{ reason|legacy_evidence }}</p>{% endif %}{% else %}{% if change.status == crate::domain::ChangeStatus::NotComparable %}{% for (_, obs) in observed %}<p>{{ obs.observed|legacy_evidence }}</p>{% endfor %}{% endif %}<a href="{% if view.findings_only %}?show=all{% if view.full %}&amp;view=full{% endif %}{% endif %}#item-{{ observed[0].0 }}">View rule evidence</a>{% endif %}</td></tr>
 {% endfor %}</tbody>
 </table>
 {% endif %}</section>
-<section id="reviews" class="panel">
-<h2>Reviewer decisions</h2>
+<section id="reviews" class="panel" aria-labelledby="review-decisions-title">
+<h2 id="review-decisions-title">Reviewer decisions</h2>
 {% for (review, rule) in reviews %}
 <details class="result"{% if view.full %} open{% endif %}>
 <summary>{{ rule.id }} {{ rule.name }} · {{ crate::ui::decision_label(review.decision.as_str()) }} · {{ review.reviewer }} · {{ crate::ui::utc_date(review.at) }}</summary>

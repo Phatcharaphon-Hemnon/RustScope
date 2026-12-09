@@ -1,4 +1,4 @@
-use super::{Answer, App, Fields, Shared, denied, field, mutation, session};
+use super::{Answer, App, Error, Fields, Shared, denied, field, mutation, session};
 use crate::{
     auth::{Session, label, now, token},
     model::Project,
@@ -114,14 +114,24 @@ pub(super) async fn project(
 ) -> Answer<Html<String>> {
     let s = session(&app, &h)?;
     let (p, role) = app.store.access(&s.user, &id).await.map_err(|_| denied())?;
+    let section = field(&query, "section");
+    let (scans, header_reviews) = if section == "header-history" {
+        if role != "owner" {
+            return Err(denied());
+        }
+        (Vec::new(), app.store.header_reviews(&s.user, &id).await?)
+    } else {
+        (app.store.scans(&s.user, &id).await?, Vec::new())
+    };
     Ok(Html(ui::project(
         &p,
         &role,
-        &app.store.scans(&s.user, &id).await?,
+        &scans,
+        &header_reviews,
         &s,
         &token(),
         ui::Feedback {
-            section: field(&query, "section"),
+            section,
             verification_method: field(&query, "method"),
             ..Default::default()
         },
@@ -148,11 +158,10 @@ pub(super) async fn verify(
             Ok(scope) if method == "dns" => scope.verify_dns(&p.challenge).await,
             Ok(scope) if method.is_empty() || method == "file" => scope.verify(&p.challenge).await,
             Ok(_) => {
-                return Ok((
+                return Err(Error(
                     StatusCode::BAD_REQUEST,
                     "Choose a supported verification method",
-                )
-                    .into_response());
+                ));
             }
             Err(error) => Err(error),
         };
@@ -198,6 +207,7 @@ pub(super) async fn verify(
                 &p,
                 "owner",
                 &app.store.scans(&s.user, &id).await?,
+                &[],
                 &s,
                 &token(),
                 ui::Feedback {
@@ -220,10 +230,10 @@ pub(super) async fn project_error(
     p: &Project,
     f: &Fields,
     field_name: &str,
-    message: &str,
+    message: &'static str,
 ) -> Answer<Response> {
     if p.demo {
-        return Ok((StatusCode::BAD_REQUEST, message.to_owned()).into_response());
+        return Err(Error(StatusCode::BAD_REQUEST, message));
     }
     let request = f
         .get("request_id")
@@ -241,6 +251,7 @@ pub(super) async fn project_error(
         p,
         "owner",
         &app.store.scans(&s.user, &p.id).await?,
+        &[],
         s,
         &request,
         ui::Feedback {

@@ -1,7 +1,7 @@
 mod sealed;
 
 use crate::domain::catalog;
-use crate::model::{Project, Review, Scan};
+use crate::model::{HeaderReview, Project, Review, Scan};
 use anyhow::{Result, anyhow, ensure};
 use ring::aead::LessSafeKey;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -24,6 +24,9 @@ impl Store {
             .await?;
         let mut tx = pool.begin().await?;
         sqlx::raw_sql(include_str!("../migrations/0001_storage.sql"))
+            .execute(&mut *tx)
+            .await?;
+        sqlx::raw_sql(include_str!("../migrations/0002_header_reviews.sql"))
             .execute(&mut *tx)
             .await?;
         // shortcut: one active process per database, add job leases before sharing it.
@@ -130,6 +133,61 @@ impl Store {
         rows.into_iter()
             .map(|(scan_id, data, status)| self.decode_scan(&scan_id, &data, status))
             .collect()
+    }
+
+    pub async fn save_header_review(
+        &self,
+        user: &str,
+        project: &str,
+        review: &HeaderReview,
+    ) -> Result<i64> {
+        let mut tx = self.0.begin().await?;
+        let (_, role) = self.project_access(&mut tx, user, project).await?;
+        ensure!(role == "owner", "forbidden");
+        let saved =
+            sqlx::query("INSERT INTO header_reviews (project, assessed_at, data) VALUES (?, ?, ?)")
+                .bind(project)
+                .bind(review.assessed_at)
+                .bind(serde_json::to_string(review)?)
+                .execute(&mut *tx)
+                .await?;
+        tx.commit().await?;
+        Ok(saved.last_insert_rowid())
+    }
+
+    pub async fn header_reviews(
+        &self,
+        user: &str,
+        project: &str,
+    ) -> Result<Vec<(i64, HeaderReview)>> {
+        let mut tx = self.0.begin().await?;
+        let (_, role) = self.project_access(&mut tx, user, project).await?;
+        ensure!(role == "owner", "forbidden");
+        let rows = sqlx::query_as::<_, (i64, String)>(
+            "SELECT id, data FROM header_reviews WHERE project = ? ORDER BY assessed_at DESC, id DESC",
+        )
+        .bind(project)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        rows.into_iter()
+            .map(|(id, data)| Ok((id, serde_json::from_str(&data)?)))
+            .collect()
+    }
+
+    pub async fn header_review(&self, user: &str, project: &str, id: i64) -> Result<HeaderReview> {
+        let mut tx = self.0.begin().await?;
+        let (_, role) = self.project_access(&mut tx, user, project).await?;
+        ensure!(role == "owner", "forbidden");
+        let data = sqlx::query_scalar::<_, String>(
+            "SELECT data FROM header_reviews WHERE project = ? AND id = ?",
+        )
+        .bind(project)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(serde_json::from_str(&data)?)
     }
 
     pub async fn reviews(&self, user: &str, id: &str, scan: &str) -> Result<Vec<Review>> {

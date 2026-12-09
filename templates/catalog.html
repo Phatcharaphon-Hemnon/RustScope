@@ -3,6 +3,7 @@
 <label>Search rules <input type="search" id="rule-search"></label>
 <label>Category <select id="category"><option value="">All categories</option></select></label>
 <label>Check type <select id="method"><option value="">All check types</option></select></label></div>
+<p id="catalog-status" class="hint" role="status">{{ rules.len() }} rules</p>
 <div class="catalog-head" aria-hidden="true"><span>Rule ID</span><span>Name</span><span>OWASP category</span><span>Check type</span><span>Implementation</span></div>
 {% for rule in rules %}
 <details class="catalog-entry" data-id="{{ rule.id }}" data-name="{{ rule.name }}" data-category="{{ rule.category }}" data-method="{{ rule.method }}">
@@ -26,4 +27,4 @@
 </details>
 {% endfor %}
 <div id="no-rules" hidden>
-<p role="status">No matching rules</p><button type="button">Clear filters</button></div></section>
+<p>No matching rules</p><button type="button">Clear filters</button></div></section>

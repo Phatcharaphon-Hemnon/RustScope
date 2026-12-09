@@ -49,3 +49,11 @@ pub struct Review {
     pub evidence: String,
     pub at: i64,
 }
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct HeaderReview {
+    pub target: String,
+    pub status: u16,
+    pub assessed_at: i64,
+    pub observations: Vec<Observation>,
+}
