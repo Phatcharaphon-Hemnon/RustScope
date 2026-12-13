@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block account %}{% let navigation = "projects" %}{% include "account.html" %}{% endblock %}
+{% block title %}Import HAR · RustScope{% endblock %}
+{% block content %}
+<a class="back-link" href="/p/{{ project.id }}">Back to Assessment</a>
+{% let project_id = project.id %}{% let headers_mode = true %}{% let verified_mode = false %}{% include "assessment-mode.html" %}
+<section class="panel workflow">
+  <header class="workflow-heading"><h1>Header Review</h1></header>
+  {% let input_mode = "har" %}{% include "header-input-mode.html" %}
+  <p>Open <strong>DevTools → Network</strong> in Firefox or Chrome and perform the actions you want to review. In Firefox, choose <strong>Save All As HAR</strong> from the Network menu. In Chrome, choose <strong>Export HAR</strong>.</p>
+  <p>The report covers responses captured during that recording. Browser export settings can omit some headers, including cookies.</p>
+  {% if !error.is_empty() %}<p class="form-error" role="alert" tabindex="-1" autofocus>{{ error }}.</p>{% endif %}
+  {% if let Some((summary, entries)) = empty %}
+    {% include "har-counts.html" %}
+    {% if !entries.is_empty() %}
+    <details class="advanced-options">
+      <summary>Why entries were skipped</summary>
+      <ol>{% for entry in entries %}{% if let crate::model::HarEntry::Skipped(reason) = entry %}<li>{{ reason }}</li>{% endif %}{% endfor %}</ol>
+    </details>
+    {% endif %}
+  {% endif %}
+  <form action="/p/{{ project.id }}/evidence/har" method="post" enctype="multipart/form-data" class="stack">
+    <input type="hidden" name="csrf" value="{{ session.csrf }}">
+    <label>Project URL <textarea id="project-url" class="technical-input" rows="2" readonly>{{ project.base }}</textarea></label>
+    <label class="check"><input type="checkbox" name="same_origin" value="on" aria-describedby="har-scope"{% if same_origin %} checked{% endif %}> Include recorded paths on this origin</label>
+    <p class="hint" id="har-scope">By default, only the exact project URL is eligible. This option also includes paths and queries with the same scheme, hostname, and port.</p>
+    <p class="hint" id="har-limits">Up to 8 MiB and 1,000 recorded entries.</p>
+    <label>HAR file <input type="file" name="har" accept=".har" aria-describedby="har-limits" required></label>
+    <button class="primary">Review HAR</button>
+  </form>
+</section>
+{% endblock %}

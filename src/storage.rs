@@ -1,7 +1,7 @@
 mod sealed;
 
 use crate::domain::catalog;
-use crate::model::{HeaderReview, Project, Review, Scan};
+use crate::model::{HarEntry, HeaderReview, Project, Review, Scan};
 use anyhow::{Result, anyhow, ensure};
 use ring::aead::LessSafeKey;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -27,6 +27,12 @@ impl Store {
             .execute(&mut *tx)
             .await?;
         sqlx::raw_sql(include_str!("../migrations/0002_header_reviews.sql"))
+            .execute(&mut *tx)
+            .await?;
+        sqlx::raw_sql(include_str!("../migrations/0003_har_entries.sql"))
+            .execute(&mut *tx)
+            .await?;
+        sqlx::raw_sql(include_str!("../migrations/0004_browser_saves.sql"))
             .execute(&mut *tx)
             .await?;
         // shortcut: one active process per database, add job leases before sharing it.
@@ -140,10 +146,24 @@ impl Store {
         user: &str,
         project: &str,
         review: &HeaderReview,
+        entries: &[HarEntry],
+        capture: Option<&str>,
     ) -> Result<i64> {
         let mut tx = self.0.begin().await?;
         let (_, role) = self.project_access(&mut tx, user, project).await?;
         ensure!(role == "owner", "forbidden");
+        if let Some(capture) = capture
+            && let Some(id) = sqlx::query_scalar(
+                "SELECT review FROM browser_saves WHERE project = ? AND capture = ?",
+            )
+            .bind(project)
+            .bind(capture)
+            .fetch_optional(&mut *tx)
+            .await?
+        {
+            tx.commit().await?;
+            return Ok(id);
+        }
         let saved =
             sqlx::query("INSERT INTO header_reviews (project, assessed_at, data) VALUES (?, ?, ?)")
                 .bind(project)
@@ -151,8 +171,65 @@ impl Store {
                 .bind(serde_json::to_string(review)?)
                 .execute(&mut *tx)
                 .await?;
+        let id = saved.last_insert_rowid();
+        for (position, entry) in entries.iter().enumerate() {
+            sqlx::query("INSERT INTO har_entries (review, position, data) VALUES (?, ?, ?)")
+                .bind(id)
+                .bind(position as i64)
+                .bind(serde_json::to_string(entry)?)
+                .execute(&mut *tx)
+                .await?;
+        }
+        if let Some(capture) = capture {
+            sqlx::query("INSERT INTO browser_saves (capture, project, review) VALUES (?, ?, ?)")
+                .bind(capture)
+                .bind(project)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
-        Ok(saved.last_insert_rowid())
+        Ok(id)
+    }
+
+    pub async fn saved_capture(
+        &self,
+        user: &str,
+        project: &str,
+        capture: &str,
+    ) -> Result<Option<i64>> {
+        let mut tx = self.0.begin().await?;
+        let (_, role) = self.project_access(&mut tx, user, project).await?;
+        ensure!(role == "owner", "forbidden");
+        let id = sqlx::query_scalar(
+            "SELECT review FROM browser_saves WHERE project = ? AND capture = ?",
+        )
+        .bind(project)
+        .bind(capture)
+        .fetch_optional(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    pub async fn har_entries(
+        &self,
+        review: i64,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Vec<HarEntry>> {
+        // The caller has already opened this owner-only report through header_review.
+        let rows = sqlx::query_scalar::<_, String>(
+            "SELECT data FROM har_entries WHERE review = ? AND position >= ? ORDER BY position LIMIT ?",
+        )
+        .bind(review)
+        .bind(offset as i64)
+        .bind(limit as i64)
+        .fetch_all(&self.0)
+        .await?;
+        rows.into_iter()
+            .map(|data| Ok(serde_json::from_str(&data)?))
+            .collect()
     }
 
     pub async fn header_reviews(

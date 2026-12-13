@@ -56,4 +56,36 @@ pub struct HeaderReview {
     pub status: u16,
     pub assessed_at: i64,
     pub observations: Vec<Observation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub har: Option<HarSummary>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct HarSummary {
+    pub total: usize,
+    pub reviewed: usize,
+    pub same_origin: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub browser: bool,
+    #[serde(default)]
+    pub failed: usize,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notice: String,
+}
+
+impl HarSummary {
+    pub fn skipped(&self) -> usize {
+        self.total - self.reviewed
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub enum HarEntry {
+    Reviewed {
+        method: String,
+        status: u16,
+        target: String,
+        observations: Vec<Observation>,
+    },
+    Skipped(String),
 }

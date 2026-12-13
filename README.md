@@ -69,7 +69,18 @@ The two sample PDFs show why a 403 cannot close the issue and what evidence fina
 
 ## Header Review
 
-Open a project you own, select **Header Review**, then use **Review Headers**. The form shows the saved **Project URL**. In the browser’s Network panel, select the request whose URL matches it. If the page redirects, select the original request. Paste that request’s HTTP status and response headers. Use one field per line, including repeated fields. RustScope evaluates the submitted text and context with zero outbound HTTP or DNS requests. Header Review is available while the project shows **Site Control Pending**. Live Assessment requires separate site control confirmation.
+Open a project you own and select **Header Review**. **Browser Capture** opens by default. Connect the RustScope Recorder using the instructions on the page, start a capture, and use the project tab that opens. Return to RustScope, choose **Stop & Review**, then choose **Save Report** to add it to **Capture History**.
+
+Build the desktop recorder from the repository root with `python3 extension/build.py`.
+
+- **Firefox** · Open `about:debugging`, select **This Firefox → Load Temporary Add-on**, then open `target/browser-extension/firefox/manifest.json`. Firefox unloads temporary add-ons on restart.
+- **Chrome** · Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select `target/browser-extension/chrome`.
+
+On **Browser Capture**, open **RustScope Recorder** from the browser toolbar, choose **Connect**, and grant access to the displayed project site. Choose **Start Capture** in RustScope. The recorder observes the project tab from its first page load. It reviews the exact stored Project URL by default. Enable **Include API paths on this origin** to include URLs on the same scheme, hostname, and port.
+
+Capture lasts up to 5 minutes, 500 entries, or 512 KiB. **Cancel** discards the recording. Closing the project tab stops capture and opens a preview. Closing Header Review stops recording and disconnects the recorder. Browser permissions may hide some requests, including requests with a URL or initiator on another host. Missing headers or context can result in insufficient evidence.
+
+Use **Paste Headers** to review a response manually. In your browser’s Network panel, select the request whose URL matches the saved **Project URL**. If the page redirects, select the original request. Paste its HTTP status and response headers, using one field per line, including repeated fields. Choose **Review Headers** to evaluate the submitted text and context without outbound HTTP or DNS requests. Header Review is available while the project shows **Site Control Pending**. Live Assessment requires separate site control confirmation.
 
 | Rule | OWASP mapping | When it applies and what it checks |
 |---|---|---|
@@ -83,11 +94,13 @@ Open a project you own, select **Header Review**, then use **Review Headers**. T
 
 Include `Content-Type` for the two HTML checks. Mark the supported headers complete only if you checked the original response and included every supported field present. Omitted headers in a partial submission produce insufficient evidence where their absence would affect the decision. Leave sensitivity as **Unknown** when you cannot establish it. Replace cookie values with placeholders before pasting and list session cookie names separated by spaces. Reports show field numbers and attribute observations without cookie names or values.
 
-The report labels results **User-provided evidence** and counts rules with a pass or finding out of seven available rules. Use **Print / Save PDF** to retain a copy. In the browser print dialog, choose **A4** and turn off **Headers and footers** (usually under **More settings**) to omit the browser’s URL and timestamp. The report is readable with background graphics disabled. Project owners can reopen successful reviews from **Header Review History**. RustScope saves the redacted target, status, time, and sanitized outcomes. These reports stay outside Live Assessment history, comparisons, and verified-fix workflows.
+The report labels results **User-provided evidence** and counts rules with a pass or finding out of seven available rules. Use **Print / Save PDF** to retain a copy. In the browser print dialog, choose **A4** and turn off **Headers and footers** (usually under **More settings**) to omit the browser’s URL and timestamp. The report is readable with background graphics disabled. Project owners can reopen successful reviews from **Capture History**. RustScope saves the redacted target, status, time, and sanitized outcomes. These reports stay outside Live Assessment history, comparisons, and verified-fix workflows.
 
-For a live scan, verify the project with the challenge file or publish the displayed challenge as a DNS TXT record. DNS verification uses the server’s configured resolver. Both methods authorize only the project’s configured scope and expiry.
+**Import HAR** is also available for recordings exported from a browser’s Network panel. It accepts up to 8 MiB and 1,000 entries. Previously saved HAR reports remain available in **Capture History**, with their response results and skip reasons.
 
 ## Live collection and evidence review
+
+For a live scan, verify the project with the challenge file or publish the displayed challenge as a DNS TXT record. DNS verification uses the server’s configured resolver. Both methods authorize only the project’s configured scope and expiry.
 
 1. Create a live project with an approved HTTP(S) base URL and an expiry of 1–30 days. Place the displayed challenge at the specified path and verify control. A paired HTTP-to-HTTPS scope requires the challenge on both origins. Use public, non-sensitive project, account, release and resource labels.
 2. Select the exact resource, release and environment. Set the minimum HSTS age, designated-download flag, expected password form ID and cross-origin SRI policy as applicable. Paste the release’s Cargo.lock if available (256 KiB maximum). Preview lists applicable rules and missing inputs. An absent or malformed lockfile produces insufficient evidence.

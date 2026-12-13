@@ -51,7 +51,7 @@ def main():
     root = Path(__file__).resolve().parent
     with TemporaryDirectory(dir=root) as directory:
         original = Path(directory) / "typst.pdf"
-        repaired = Path(directory) / "output.pdf"
+        repaired = Path(directory) / "Rustscope.pdf"
         subprocess.run(
             ["typst", "compile", "--font-path", "fonts", "--ignore-system-fonts", "main.typ", original],
             cwd=root,
