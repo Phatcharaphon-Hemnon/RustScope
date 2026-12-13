@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block account %}{% let navigation = "projects" %}{% include "account.html" %}{% endblock %}
+{% block title %}{% if summary.browser %}Browser Capture{% else %}HAR Header Report{% endif %} · RustScope{% endblock %}
+{% block content %}
+<a class="back-link no-print" href="/p/{{ project.id }}?section=header-history">Back to Capture History</a>
+<article class="report-shell header-report">
+  <header class="header-report-head">
+    <h1>{% if preview.is_some() %}Browser Capture Preview{% else if summary.browser %}Browser Capture Report{% else %}HAR Header Report{% endif %}</h1>
+    {% if let Some(capture_id) = preview %}
+    <form class="view-switch no-print" action="/p/{{ project.id }}/capture/{{ capture_id }}" method="post">
+      <input type="hidden" name="csrf" value="{{ session.csrf }}">
+      <button class="primary"{% if summary.reviewed == 0 %} disabled{% endif %}>Save Report</button>
+      <a class="button" href="/p/{{ project.id }}/evidence">Back to Header Review</a>
+    </form>
+    {% else if summary.browser %}
+    <div class="report-controls no-print"><a class="button" href="/p/{{ project.id }}/evidence">Start another capture</a></div>
+    {% else %}
+    <div class="report-controls no-print"><a class="button" href="/p/{{ project.id }}/evidence?mode=har">Import another HAR</a></div>
+    {% endif %}
+  </header>
+  <p>Assessed {{ crate::ui::utc_date(report.assessed_at) }} · {% if summary.same_origin %}Same origin{% else %}Exact project URL{% endif %}</p>
+  {% include "har-counts.html" %}
+  {% if summary.browser %}<p>{{ summary.failed }} failed before response headers arrived</p>{% endif %}
+  {% if !summary.notice.is_empty() %}<p>{{ summary.notice }}</p>{% endif %}
+  {% if summary.total == 0 %}<p>No responses were captured. Start a new capture and use the project tab that opens.</p>
+  {% else if summary.reviewed == 0 %}<p>No observed responses qualified for review. See the skipped entries below.</p>{% endif %}
+  {% if pagination.pages > 1 %}
+  <nav class="view-switch no-print" aria-label="Report pages">
+    {% if pagination.page > 1 %}<a class="button" href="?page={{ pagination.page - 1 }}" rel="prev">Previous page</a>{% endif %}
+    <p>Page {{ pagination.page }} of {{ pagination.pages }}</p>
+    {% if pagination.page < pagination.pages %}<a class="button" href="?page={{ pagination.page + 1 }}" rel="next">Next page</a>{% endif %}
+  </nav>
+  {% endif %}
+  <section aria-label="Recorded entries">
+  {% for entry in entries %}
+    {% let number = pagination.offset + loop.index %}
+    {% match entry %}
+    {% when crate::model::HarEntry::Reviewed { method, status, target, observations } %}
+      <details class="result" data-entry="{{ number }}" data-response-status="{{ status }}">
+        <summary><strong>Entry {{ number }} · <code>{{ method }}</code> · HTTP {{ status }}</strong></summary>
+        <p class="result-evidence"><code>{{ target }}</code></p>
+        <ul class="header-rule-list">
+          {% for (outcome, _) in [(crate::domain::Outcome::Finding, ""), (crate::domain::Outcome::Insufficient, ""), (crate::domain::Outcome::Review, ""), (crate::domain::Outcome::Passed, ""), (crate::domain::Outcome::Na, "")] %}
+          {% for observation in observations %}
+          {% if observation.outcome == *outcome %}
+          {% for rule in rules %}{% if rule.id == observation.rule %}
+          <li class="header-rule" data-rule="{{ rule.id }}">
+            <div class="header-rule-core">
+              <h4><code>{{ rule.id }}</code> {{ rule.name }}</h4>
+              <p class="header-rule-status outcome-badge" data-outcome="{{ "{:?}"|format(outcome) }}">{{ outcome.label() }}</p>
+              {% for reason in observation.observed.lines() %}<p class="header-reason">{{ reason }}</p>{% endfor %}
+            </div>
+          </li>
+          {% endif %}{% endfor %}
+          {% endif %}
+          {% endfor %}
+          {% endfor %}
+        </ul>
+      </details>
+    {% when crate::model::HarEntry::Skipped(reason) %}
+      <p class="hint" data-entry="{{ number }}">Entry {{ number }} skipped · {{ reason }}</p>
+    {% endmatch %}
+  {% endfor %}
+  </section>
+</article>
+{% endblock %}

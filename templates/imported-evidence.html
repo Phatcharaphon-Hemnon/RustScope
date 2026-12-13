@@ -3,13 +3,14 @@
 {% block title %}{% if report.is_some() %}Response Header Report{% else %}Review Headers{% endif %} · RustScope{% endblock %}
 {% block content %}
 {% if let Some(result) = report %}
-<a class="back-link no-print" href="/p/{{ project.id }}?section=header-history">Back to Header Review History</a>
+<a class="back-link no-print" href="/p/{{ project.id }}?section=header-history">Back to Capture History</a>
 {% include "header-report.html" %}
 {% else %}
 <a class="back-link" href="/p/{{ project.id }}">Back to Assessment</a>
 {% let project_id = project.id %}{% let headers_mode = true %}{% let verified_mode = false %}{% include "assessment-mode.html" %}
 <section class="panel workflow">
 <header class="workflow-heading"><h1>Header Review</h1><p>Paste response headers captured from this project URL.</p></header>
+{% let input_mode = "paste" %}{% include "header-input-mode.html" %}
 <div class="workflow-help">
   <details><summary>Find response headers in Firefox</summary>
     <p>Open <strong>Network</strong> with <kbd>F12</kbd>, then reload. Find the displayed Project URL in the request list. If the page redirects, select the original request when reviewing the original URL. Copy its HTTP status and response headers.</p>

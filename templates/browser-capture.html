@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block account %}{% let navigation = "projects" %}{% include "account.html" %}{% endblock %}
+{% block title %}Browser Capture · RustScope{% endblock %}
+{% block content %}
+<a class="back-link" href="/p/{{ project.id }}">Back to Assessment</a>
+{% let project_id = project.id %}{% let headers_mode = true %}{% let verified_mode = false %}{% include "assessment-mode.html" %}
+<section class="panel workflow" data-browser-capture>
+  <header class="workflow-heading"><h1>Header Review</h1></header>
+  {% let input_mode = "browser" %}{% include "header-input-mode.html" %}
+  <div class="stack">
+    <input type="hidden" name="capture-csrf" value="{{ session.csrf }}">
+    <label>Project URL <textarea id="project-url" class="technical-input" rows="2" readonly>{{ project.base }}</textarea></label>
+    <div class="field">
+      <label class="check"><input type="checkbox" id="capture-origin" aria-describedby="capture-scope"> Include API paths on this origin</label>
+      <p class="hint" id="capture-scope">Exact project URL by default. Enable to include paths on the same scheme, hostname, and port.</p>
+    </div>
+    <div role="status" aria-live="polite">
+      <p><strong id="capture-state">Recorder not connected</strong> · <span id="capture-count">0 responses captured</span></p>
+      <p id="capture-message"></p>
+    </div>
+    <div class="view-switch">
+      <button class="primary" id="capture-start" disabled>Start Capture</button>
+      <button id="capture-stop" disabled>Stop &amp; Review</button>
+      <button id="capture-cancel" disabled>Cancel</button>
+    </div>
+    <p class="hint">Use the project tab that opens, then return here to review. Capture is limited to 5 minutes, 500 entries, or 512 KiB.</p>
+    <details id="capture-connect" class="advanced-options" open>
+      <summary>Connect the RustScope browser extension</summary>
+      <p id="capture-install-firefox">Firefox desktop: open <code>about:debugging</code>, choose <strong>This Firefox → Load Temporary Add-on</strong>, then select the Firefox recorder’s <code>manifest.json</code>.</p>
+      <p id="capture-install-chrome">Chrome desktop: open <code>chrome://extensions</code>, enable <strong>Developer mode</strong>, then choose <strong>Load unpacked</strong> and select the Chrome recorder folder.</p>
+      <p>Return here, open the <strong>RustScope Recorder</strong> toolbar button, choose <strong>Connect</strong>, and allow access to the project site when prompted. The recorder folders can be built from <code>extension/build.py</code> in the RustScope checkout.</p>
+    </details>
+  </div>
+</section>
+<script src="/capture.js"></script>
+{% endblock %}

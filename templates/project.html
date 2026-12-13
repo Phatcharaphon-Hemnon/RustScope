@@ -28,7 +28,7 @@
 <a data-work-section href="/p/{{ p.id }}?section={{ work_section }}"{% if section == work_section %} aria-current="page"{% endif %}>Assessment</a>
 {% endif %}
 <a href="/p/{{ p.id }}?section=history"{% if section == "history" %} aria-current="page"{% endif %}>Live Assessment History</a>
-{% if owner %}<a href="/p/{{ p.id }}?section=header-history"{% if section == "header-history" %} aria-current="page"{% endif %}>Header Review History</a>{% endif %}
+{% if owner %}<a href="/p/{{ p.id }}?section=header-history"{% if section == "header-history" %} aria-current="page"{% endif %}>Capture History</a>{% endif %}
 {% if owner %}<a href="/p/{{ p.id }}?section=members"{% if section == "members" %} aria-current="page"{% endif %}>Members</a>{% endif %}
 </nav>
 {% if owner && !p.demo %}
@@ -155,19 +155,23 @@
 {% endif %}</section>
 {% elif section == "header-history" %}
 <section class="panel" id="header-history">
-<h2>Header Review History</h2>
+<h2>Capture History</h2>
 {% if header_reviews.is_empty() %}
 <p>No header reviews yet</p>
 {% if !p.demo %}<a class="button" href="/p/{{ p.id }}/evidence">Open Header Review</a>{% endif %}
 {% else %}
 <table>
-<thead><tr><th scope="col">Assessed</th><th scope="col">Redacted target</th><th scope="col">HTTP status</th><th scope="col">Outcomes</th><th scope="col">Report</th></tr></thead>
+<thead><tr><th scope="col">Assessed</th><th scope="col">Redacted target</th><th scope="col">Capture</th><th scope="col">Outcomes</th><th scope="col">Report</th></tr></thead>
 <tbody>
 {% for (id, review) in header_reviews %}
 {% let counts = review.counts() %}
 <tr>
 <th scope="row" data-label="Assessed">{{ crate::ui::utc_date(review.assessed_at) }}</th>
 <td data-label="Redacted target"><code>{{ review.target }}</code></td>
+{% if let Some(summary) = review.har %}
+<td data-label="Capture">{% if summary.browser %}Browser Capture{% else %}HAR{% endif %}</td>
+<td data-label="Outcomes">{{ summary.reviewed }} reviewed · {{ summary.skipped() }} skipped</td>
+{% else %}
 <td data-label="HTTP status">{{ review.status }}</td>
 <td data-label="Outcomes"><div class="outcome-pills">
 <span class="status-pill" data-status="finding">{{ counts.findings }} Findings</span>
@@ -176,6 +180,7 @@
 <span class="status-pill" data-status="na">{{ counts.na }} Not applicable</span>
 {% if counts.review > 0 %}<span class="status-pill" data-status="pending">{{ counts.review }} Needs review</span>{% endif %}
 </div></td>
+{% endif %}
 <td><a class="button" href="/p/{{ p.id }}/evidence/{{ id }}" aria-label="Open report for header review {{ id }}">Open report</a></td>
 </tr>
 {% endfor %}

@@ -27,6 +27,7 @@ struct App {
     store: Store,
     accounts: PathBuf,
     sessions: Sessions,
+    captures: evidence::Captures,
     hosts: [String; 2],
     wake: tokio::sync::Notify,
     demo_enabled: bool,
@@ -121,7 +122,7 @@ async fn guard(State(app): State<Shared>, req: Request, next: Next) -> Response 
         ("referrer-policy", "same-origin"),
         (
             "content-security-policy",
-            "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+            "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
         ),
     ] {
         res.headers_mut().insert(k, HeaderValue::from_static(v));
@@ -158,6 +159,7 @@ pub async fn run() -> anyhow::Result<()> {
         store: Store::open(&dir.join("rustscope.sqlite")).await?,
         accounts: dir,
         sessions: Sessions::default(),
+        captures: Default::default(),
         hosts: [
             format!("127.0.0.1:{}", address.port()),
             format!("localhost:{}", address.port()),
@@ -217,6 +219,19 @@ pub async fn run() -> anyhow::Result<()> {
             get(evidence::page).post(evidence::analyze),
         )
         .route("/p/{id}/evidence/{review}", get(evidence::report))
+        .route(
+            "/capture.js",
+            get(async || {
+                (
+                    [("content-type", "application/javascript")],
+                    include_str!("../templates/capture.js"),
+                )
+            }),
+        )
+        .route(
+            "/p/{id}/capture/{capture}",
+            get(evidence::capture_preview).post(evidence::save_capture),
+        )
         .route("/p/{id}/s/{sid}", get(report))
         .route("/p/{id}/s/{sid}/review", post(review))
         .fallback(async || Error(StatusCode::NOT_FOUND, "This page may have moved."))
@@ -227,6 +242,14 @@ pub async fn run() -> anyhow::Result<()> {
             )
         })
         .layer(DefaultBodyLimit::max(1024 * 1024))
+        .route(
+            "/p/{id}/evidence/har",
+            post(evidence::import).layer(DefaultBodyLimit::max(evidence::MAX_REQUEST)),
+        )
+        .route(
+            "/p/{id}/capture",
+            post(evidence::api).layer(DefaultBodyLimit::max(512 * 1024)),
+        )
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app.clone());
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;

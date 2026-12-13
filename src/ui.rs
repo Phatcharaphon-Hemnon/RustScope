@@ -1,3 +1,4 @@
+pub(crate) mod har;
 use crate::auth::Session;
 use crate::{
     app::{Fields, REASONS},
@@ -114,13 +115,36 @@ pub fn home(
 #[template(path = "catalog-page.html")]
 struct CatalogPage<'a> {
     session: &'a Session,
-    rules: Vec<Rule>,
+    categories: BTreeMap<&'static str, CatalogCategory<'a>>,
+    check_count: usize,
+}
+
+#[derive(Default)]
+struct CatalogCategory<'a> {
+    checks: Vec<&'a Rule>,
+    extensions: usize,
 }
 
 pub fn catalog_page(session: &Session) -> anyhow::Result<String> {
+    let rules = visible_rules();
+    let supply_chain = rules
+        .iter()
+        .find(|rule| rule.id == "A03-01")
+        .map(|rule| rule.category);
+    let mut categories = BTreeMap::<_, CatalogCategory<'_>>::new();
+    for rule in &rules {
+        let category = match rule.id {
+            "X03-01" => supply_chain.unwrap_or(rule.category),
+            _ => rule.category,
+        };
+        let group = categories.entry(category).or_default();
+        group.checks.push(rule);
+        group.extensions += usize::from(rule.method == "X");
+    }
     Ok(CatalogPage {
         session,
-        rules: visible_rules(),
+        categories,
+        check_count: rules.len(),
     }
     .render()?)
 }
@@ -927,6 +951,65 @@ mod tests {
             expires: i64::MAX,
         }
     }
+
+    #[test]
+    fn catalog_renders_each_original_check_in_one_collapsed_owasp_category() {
+        use scraper::{Html, Selector};
+
+        let document = Html::parse_document(&catalog_page(&session()).unwrap());
+        let category = Selector::parse("#catalog > details.catalog-category").unwrap();
+        let check = Selector::parse("details.catalog-entry").unwrap();
+        let summary = Selector::parse(":scope > summary").unwrap();
+        let status = Selector::parse("#catalog-status").unwrap();
+        let mut expected = BTreeMap::<_, Vec<_>>::new();
+        for rule in catalog() {
+            expected.entry(rule.category).or_default().push(rule.id);
+        }
+        expected
+            .get_mut("A03 Software Supply Chain Failures")
+            .unwrap()
+            .push("X03-01");
+        let parents: Vec<_> = document.select(&category).collect();
+        assert_eq!(parents.len(), 10);
+        assert_eq!(document.select(&check).count(), 61);
+        assert_eq!(
+            document
+                .select(&status)
+                .next()
+                .unwrap()
+                .text()
+                .collect::<String>(),
+            "10 OWASP categories · 61 checks"
+        );
+        for (parent, (name, ids)) in parents.into_iter().zip(expected) {
+            assert_eq!(parent.attr("data-category"), Some(name));
+            assert!(parent.attr("open").is_none());
+            assert_eq!(
+                parent
+                    .select(&check)
+                    .map(|entry| entry.attr("data-id").unwrap())
+                    .collect::<Vec<_>>(),
+                ids
+            );
+            let heading = parent
+                .select(&summary)
+                .next()
+                .unwrap()
+                .text()
+                .collect::<String>();
+            if name.starts_with("A01 ") {
+                assert_eq!(heading, "A01 Broken Access Control · 6 checks");
+            }
+            if name.starts_with("A03 ") {
+                assert!(heading.ends_with("7 checks (6 core + 1 extension)"));
+                let extension = parent.select(&check).last().unwrap();
+                let text = extension.text().collect::<String>();
+                assert!(text.contains("Declared vulnerable JavaScript libraries"));
+                assert!(text.contains("RustScope extension"));
+            }
+        }
+    }
+
     fn example() -> (Project, Scan) {
         let project = Project {
             id: "project-1".into(),

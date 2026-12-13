@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 anyhow = "1"
 askama = "0.14"
-axum = "0.8"
+axum = { version = "0.8", features = ["multipart"] }
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["alloc"] }
 hex = "0.4"

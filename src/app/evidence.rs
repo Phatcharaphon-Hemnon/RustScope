@@ -1,4 +1,10 @@
+mod capture;
 mod checks;
+
+pub(super) use capture::{Captures, api, preview as capture_preview, save as save_capture};
+mod har;
+
+pub(super) use har::{MAX_REQUEST, import};
 
 use super::{Answer, Error, Fields, Shared, denied, field, mutation, projects::owner, session};
 use crate::{
@@ -9,7 +15,7 @@ use crate::{
 };
 use axum::{
     Form,
-    extract::{Path, State, rejection::FormRejection},
+    extract::{Path, Query, State, rejection::FormRejection},
     http::{HeaderMap, StatusCode},
     response::{Html, IntoResponse, Redirect, Response},
 };
@@ -23,13 +29,17 @@ const NOSNIFF: &str = "x-content-type-options";
 pub(super) async fn page(
     State(app): State<Shared>,
     Path(id): Path<String>,
+    Query(query): Query<Fields>,
     headers: HeaderMap,
 ) -> Answer<Html<String>> {
     let session = session(&app, &headers)?;
     let project = owner(&app, &session, &id).await?;
-    Ok(Html(ui::imported_evidence(
-        &project, &session, None, "", None,
-    )?))
+    let html = match field(&query, "mode") {
+        "har" => ui::har::form(&project, &session, "", None, false)?,
+        "paste" => ui::imported_evidence(&project, &session, None, "", None)?,
+        _ => ui::har::capture(&project, &session)?,
+    };
+    Ok(Html(html))
 }
 
 pub(super) async fn analyze(
@@ -45,7 +55,7 @@ pub(super) async fn analyze(
         Ok(report) => {
             let review = app
                 .store
-                .save_header_review(&session.user, &id, &report)
+                .save_header_review(&session.user, &id, &report, &[], None)
                 .await?;
             Ok(Redirect::to(&format!("/p/{id}/evidence/{review}")).into_response())
         }
@@ -66,6 +76,7 @@ pub(super) async fn analyze(
 pub(super) async fn report(
     State(app): State<Shared>,
     Path((id, review)): Path<(String, i64)>,
+    Query(query): Query<Fields>,
     headers: HeaderMap,
 ) -> Answer<Html<String>> {
     let session = session(&app, &headers)?;
@@ -75,6 +86,10 @@ pub(super) async fn report(
         .header_review(&session.user, &id, review)
         .await
         .map_err(|_| denied())?;
+    if let Some(summary) = &report.har {
+        let page = field(&query, "page").parse().unwrap_or(1);
+        return har::report_page(&app, &project, &session, review, &report, summary, page).await;
+    }
     Ok(Html(ui::imported_evidence(
         &project,
         &session,
@@ -126,18 +141,36 @@ fn assess(project_url: &str, form: &Fields) -> Result<HeaderReview, &'static str
     if session_names.len() > 1024 {
         return Err("Session cookie names must fit within 1024 bytes");
     }
+    let pairs = raw
+        .trim_matches(['\r', '\n'])
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            if line.trim().is_empty() || (index == 0 && line.starts_with("HTTP/")) {
+                return None;
+            }
+            Some(if line.starts_with([' ', '\t']) {
+                Err("Use one response header per line without continuations")
+            } else {
+                line.split_once(':')
+                    .ok_or("Use one response header per line in Name: value format")
+            })
+        });
+    evaluate(&url, status, pairs, form, false)
+}
+
+fn evaluate<'a>(
+    url: &url::Url,
+    status: u16,
+    pairs: impl Iterator<Item = Result<(&'a str, &'a str), &'static str>>,
+    form: &Fields,
+    recorded: bool,
+) -> Result<HeaderReview, &'static str> {
+    let session_names = field(form, "session_cookies");
     let mut headers = checks::Headers::new();
     let mut cookies = Vec::new();
-    for (index, line) in raw.trim_matches(['\r', '\n']).lines().enumerate() {
-        if line.trim().is_empty() || (index == 0 && line.starts_with("HTTP/")) {
-            continue;
-        }
-        if line.starts_with([' ', '\t']) {
-            return Err("Use one response header per line without continuations");
-        }
-        let Some((name, value)) = line.split_once(':') else {
-            return Err("Use one response header per line in Name: value format");
-        };
+    for pair in pairs {
+        let (name, value) = pair?;
         let Some(name) = [
             HSTS,
             NOSNIFF,
@@ -175,10 +208,13 @@ fn assess(project_url: &str, form: &Fields) -> Result<HeaderReview, &'static str
     let mut legacy_headers = BTreeMap::new();
     for name in [NOSNIFF, HSTS] {
         if let Some(values) = headers.get(name) {
-            let [value] = values.as_slice() else {
-                return Err("Enter at most one line for each supported response header");
-            };
-            legacy_headers.insert(name.to_owned(), (*value).to_owned());
+            match values.as_slice() {
+                [value] => {
+                    legacy_headers.insert(name.to_owned(), (*value).to_owned());
+                }
+                _ if recorded => {}
+                _ => return Err("Enter at most one line for each supported response header"),
+            }
         }
     }
     let response = HttpEvidence {
@@ -202,7 +238,14 @@ fn assess(project_url: &str, form: &Fields) -> Result<HeaderReview, &'static str
                 "A02-02" => HSTS,
                 _ => return None,
             };
-            if observation.outcome == Outcome::Finding
+            if recorded
+                && observation.outcome != Outcome::Na
+                && headers.get(header).is_some_and(|values| values.len() > 1)
+            {
+                observation.outcome = Outcome::Insufficient;
+                observation.observed =
+                    "Repeated response header values make this check ambiguous".into();
+            } else if observation.outcome == Outcome::Finding
                 && !complete
                 && !response.headers.contains_key(header)
             {
@@ -221,10 +264,11 @@ fn assess(project_url: &str, form: &Fields) -> Result<HeaderReview, &'static str
         ))
         .collect();
     Ok(HeaderReview {
-        target: web::redacted_location(&url),
+        target: web::redacted_location(url),
         status,
         assessed_at: crate::auth::now(),
         observations,
+        har: None,
     })
 }
 

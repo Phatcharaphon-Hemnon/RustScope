@@ -40,7 +40,7 @@ class Browser:
         )
 
     def request(self, path, fields=None, expected=200, headers=None):
-        data = None if fields is None else urllib.parse.urlencode(fields).encode()
+        data = fields if isinstance(fields, bytes) or fields is None else urllib.parse.urlencode(fields).encode()
         req = urllib.request.Request(
             self.origin + path, data, {"Origin": self.origin, **(headers or {})}
         )
@@ -56,6 +56,162 @@ class Browser:
             return urllib.parse.urlsplit(response.url).path, body
 
 
+def har_form(csrf, capture, same_origin=False):
+    boundary = "RustScopeFixtureBoundary"
+    parts = []
+    for name, value in (("csrf", csrf), ("same_origin", "on" if same_origin else "")):
+        parts.append(f'Content-Disposition: form-data; name="{name}"\r\n\r\n{value}'.encode())
+    parts.append(b'Content-Disposition: form-data; name="har"; filename="HAR_SECRET_FILENAME.har"'
+                 b'\r\nContent-Type: application/json\r\n\r\n' + capture)
+    data = b"".join(b"--" + boundary.encode() + b"\r\n" + part + b"\r\n" for part in parts)
+    return data + f"--{boundary}--\r\n".encode(), {"Content-Type": f"multipart/form-data; boundary={boundary}"}
+
+
+def check_har(owner, reader, csrf, live, state):
+    project, _ = owner.request("/projects", dict(live, csrf=csrf, name="HAR", base="https://demo.test"))
+    owner.request(project + "/member", dict(csrf=csrf, user="reader", role="viewer"))
+    evidence = project + "/evidence"
+    endpoint = evidence + "/har"
+    history = project + "?section=header-history"
+    fixture = Path("fixtures/har/capture.har").read_bytes()
+
+    def upload(data, same_origin=False, status=200, token=csrf, browser=owner):
+        body, headers = har_form(token, data, same_origin)
+        path, html = browser.request(endpoint, body, expected=status, headers=headers)
+        assert "HAR_SECRET" not in html
+        return path, html
+
+    exact_path, exact = upload(fixture)
+    assert '6 total · 1 reviewed · 5 skipped' in exact
+    assert exact.count('data-response-status=') == 1
+    assert "Outside the exact project URL" in exact
+    assert "Import another HAR" in exact
+    report_path, report = upload(fixture, True)
+    assert '6 total · 4 reviewed · 2 skipped' in report
+    assert "Outside the project origin" in report and "No recorded HTTP status from 100 to 599" in report
+    assert "outside.test" not in report
+    blocks = dict((int(number), (int(status), html)) for number, status, html in re.findall(
+        r'data-entry="(\d+)" data-response-status="(\d+)">(.*?)</details>', report, re.S))
+    assert [(number, status) for number, (status, _) in blocks.items()] == [(1, 200), (2, 200), (3, 401), (4, 302)]
+    assert "HSTS max-age is 60 seconds" in blocks[1][1]
+    assert "Set-Cookie #2" in blocks[2][1] and "SameSite=None requires Secure" in blocks[2][1]
+    assert "Repeated response header values" in blocks[2][1]
+    assert "permissive" in blocks[3][1].lower() or "unsafe-url" in blocks[3][1].lower()
+    assert "Set-Cookie #2" not in blocks[3][1]
+    assert hashlib.sha256(b"/api/users").hexdigest() in blocks[2][1] and hashlib.sha256(b"/api/users").hexdigest() in blocks[3][1]
+    assert "<code>POST</code>" in blocks[4][1]
+
+    entry = json.loads(fixture)["log"]["entries"][0]
+    capture = lambda entries: json.dumps({"log": {"entries": entries}}).encode()
+    mismatch = [{"request": dict(entry["request"], url=url), "response": entry["response"]} for url in (
+        "http://demo.test/", "https://demo.test:444/", "https://other.demo.test/", "https://demo.test.evil.test/",
+    )]
+    _, empty = upload(capture(mismatch), True, 400)
+    assert "No recorded responses qualify for review" in empty
+    assert "No recorded responses qualify for review" in upload(capture([]), status=400)[1]
+    assert "Malformed HAR" in upload(b'{"log":', status=400)[1]
+    assert "1,000" in upload(capture([entry] * 1001), status=400)[1]
+    assert "8 MiB" in upload(b"x" * (8 * 1024 * 1024 + 1), status=413)[1]
+    assert "8 MiB" in upload(b"x" * (8 * 1024 * 1024 + 32 * 1024), status=413)[1]
+    upload(fixture, status=403, token="wrong")
+    upload(fixture, status=403, browser=reader)
+    assert owner.request(history)[1].count(">Open report</a>") == 2
+    reader.request(report_path, expected=403)
+
+    paged_path, first = upload(capture([entry] * 21))
+    assert first.count("data-response-status=") == 20 and "Page 1 of 2" in first
+    _, second = owner.request(paged_path + "?page=2")
+    assert second.count("data-response-status=") == 1 and 'data-entry="21"' in second
+    with sqlite3.connect(state / "rustscope.sqlite") as db:
+        assert db.execute("SELECT count(*) FROM har_entries").fetchone() == (33,)
+    _, saved = owner.request(history)
+    for path in (exact_path, report_path, paged_path):
+        assert f'href="{path}"' in saved and path not in owner.request(project + "?section=history")[1]
+    assert "Capture History" in saved and "HAR_SECRET" not in saved
+    assert all(b"HAR_SECRET" not in file.read_bytes() for file in state.glob("rustscope.sqlite*"))
+    return history, report_path
+
+
+def check_browser_capture(owner, reader, csrf, live):
+    project, _ = owner.request("/projects", dict(live, csrf=csrf, name="Browser Capture", base="https://demo.test"))
+    owner.request(project + "/member", dict(csrf=csrf, user="reader", role="viewer"))
+    endpoint = project + "/capture"
+    history = project + "?section=header-history"
+    _, page = owner.request(project + "/evidence")
+    assert 'data-browser-capture' in page and 'name="status"' not in page
+    assert "Start Capture" in page and "Stop &amp; Review" in page
+    assert "Recorder not connected" in page and "Include API paths on this origin" in page
+    assert 'id="project-url"' in page and 'readonly' in page
+
+    def api(op, browser=owner, expected=200, **fields):
+        data = json.dumps(dict(csrf=csrf, op=op, **fields)).encode()
+        return browser.request(endpoint, data, expected=expected, headers={"Content-Type": "application/json"})[1]
+
+    def begin(same_origin):
+        ticket = json.loads(api("begin", same_origin=same_origin))
+        assert ticket["target"] == "https://demo.test/" and ticket["seconds"] <= 300
+        return {key: ticket[key] for key in ("id", "credential")}
+
+    def record(url, status=200, headers=()):
+        return dict(kind="response", method="GET", url=url, status=status,
+                    headers=[dict(name=name, value=value) for name, value in headers])
+
+    root = record("https://demo.test:443/")
+    calls = [
+        root,
+        record("https://demo.test/api/users?token=BROWSER_SECRET_QUERY", headers=[
+            ("Set-Cookie", "a=BROWSER_SECRET_COOKIE; Secure"), ("Set-Cookie", "b=BROWSER_SECRET_COOKIE; SameSite=None")
+        ]),
+        record("https://demo.test/api/users", status=401),
+        record("https://demo.test:444/api/users"),
+        record("https://elsewhere.test/"),
+        dict(kind="failed", url="https://demo.test/"),
+    ]
+    api("begin", browser=reader, expected=403, same_origin=True)
+    cancelled = begin(False)
+    api("ping", expected=403, **dict(cancelled, credential="wrong"))
+    api("cancel", expected=204, **cancelled)
+    api("finish", expected=410, entries=[root], cause="stopped", **cancelled)
+    assert "No header reviews yet" in owner.request(history)[1]
+    exact = begin(False)
+    api("finish", expected=204, entries=calls, cause="target_closed", **exact)
+    exact_path = endpoint + "/" + exact["id"]
+    _, exact_html = owner.request(exact_path)
+    assert "6 total · 1 reviewed · 5 skipped" in exact_html
+    assert "target tab closed" in exact_html and "failed before response headers arrived" in exact_html
+    assert "No header reviews yet" in owner.request(history)[1]
+    reader.request(exact_path, expected=403)
+
+    same = begin(True)
+    api("finish", expected=413, entries=[root] * 501, cause="stopped", **same)
+    api("finish", expected=204, entries=calls + [root] * 20, cause="stopped", **same)
+    same_path = endpoint + "/" + same["id"]
+    _, preview = owner.request(same_path)
+    assert "26 total · 23 reviewed · 3 skipped" in preview
+    assert "Page 1 of 2" in preview
+    assert 'data-response-status="200"' in preview and 'data-response-status="401"' in preview
+    assert "Set-Cookie #2" in preview and "SameSite=None requires Secure" in preview
+    assert "BROWSER_SECRET" not in preview and same["credential"] not in preview
+    saved, _ = owner.request(same_path, {"csrf": csrf})
+    assert owner.request(same_path, {"csrf": csrf})[0] == saved
+    _, listings = owner.request(history)
+    assert listings.count(">Open report</a>") == 1 and saved in listings
+    assert "Browser Capture" in listings and "BROWSER_SECRET" not in listings
+    assert saved not in owner.request(project + "?section=history")[1]
+    assert "Browser Capture Report" in owner.request(saved)[1]
+    assert owner.request(saved + "?page=2")[1].count('data-response-status=') == 6
+
+    empty = begin(False)
+    api("finish", expected=204, entries=[], cause="expired", **empty)
+    empty_path = endpoint + "/" + empty["id"]
+    _, empty_html = owner.request(empty_path)
+    assert "0 total · 0 reviewed · 0 skipped" in empty_html and "session expired" in empty_html
+    assert 'disabled>Save Report' in empty_html
+    owner.request(empty_path, {"csrf": csrf}, expected=400)
+    assert owner.request(history)[1].count(">Open report</a>") == 1
+    return saved, same_path
+
+
 def run(binary, state, output=None, rounds_dir=None):
     env = dict(os.environ, RUSTSCOPE_STATE=str(state), RUSTSCOPE_PORT="0", RUSTSCOPE_DEMO="1")
     key = state / "rustscope.sqlite.key"
@@ -68,7 +224,7 @@ def run(binary, state, output=None, rounds_dir=None):
         name: subprocess.check_output([binary, "account", name], env=env, text=True).strip()
         for name in ("owner", "auditor", "reader")
     }
-    server = subprocess.Popen([binary], env=env, stdout=subprocess.PIPE, text=True)
+    server = subprocess.Popen([binary], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         line = server.stdout.readline()
         assert line.startswith("RustScope http://127.0.0.1:"), line
@@ -167,26 +323,35 @@ def run(binary, state, output=None, rounds_dir=None):
         assert "_rustscope.example.invalid." in dns_page and "Check DNS TXT" in dns_page
         assert "Publish the verification file" not in dns_page
         evidence_path = live_path + "/evidence"
-        _, evidence_form = owner.request(evidence_path)
+        _, browser_form = owner.request(evidence_path)
+        _, har_form_html = owner.request(evidence_path + "?mode=har")
+        _, evidence_form = owner.request(evidence_path + "?mode=paste")
+        for html, active_mode in ((browser_form, "Browser Capture"), (evidence_form, "Paste Headers"),
+                                  (har_form_html, "Import HAR")):
+            nav = re.search(r'<nav[^>]*aria-label="Header Review input"[^>]*>(.*?)</nav>', html, re.S)[1]
+            assert re.findall(r'<a[^>]*>([^<]+)</a>', nav) == ["Browser Capture", "Paste Headers", "Import HAR"]
+            assert re.findall(r'<a[^>]*aria-current="page"[^>]*>([^<]+)</a>', nav) == [active_mode]
+            assert ('type="file"' in html) == (active_mode == "Import HAR")
+        assert "Start Capture" in browser_form and 'name="status"' not in browser_form
         assert "Review Headers" in evidence_form and "Find response headers in Firefox" in evidence_form
         assert "Paste response headers captured from this project URL." in evidence_form
         assert "7 rules are available" in evidence_form
         reader.request(evidence_path, expected=403)
         root_path, _ = owner.request("/projects", dict(live, name="Root URL", base="https://demo.com"))
         root_evidence = root_path + "/evidence"
-        _, root_form = owner.request(root_evidence)
+        _, root_form = owner.request(root_evidence + "?mode=paste")
         for html, target in ((root_form, "https://demo.com"), (evidence_form, "https://example.invalid/app")):
             assert "Project URL" in html and "Captured response URL" not in html
-            assert 'name="url"' not in html and 'name="status"' in html
+            assert 'name="url"' not in html and 'name="status"' in html and 'name="headers"' in html
             display = next(tag for tag in Page(html).tags if tag.get("id") == "project-url")
             assert "readonly" in display and "name" not in display
             assert unescape(re.search(r'id="project-url"[^>]*>([^<]*)', html)[1]) == target
         assert "select the original request when reviewing the original URL" in root_form
         header_history = "?section=header-history"
-        assert "Header Review History" in live_page
+        assert "Capture History" in live_page
         _, empty = owner.request(root_path + header_history)
         assert "No header reviews yet" in empty
-        assert "Header Review History" not in member_page
+        assert "Capture History" not in member_page
         reader.request(live_path + header_history, expected=403)
         auditor.request(root_path + header_history, expected=403)
         root_input = dict(csrf=csrf, status=200, headers="")
@@ -447,13 +612,18 @@ def run(binary, state, output=None, rounds_dir=None):
             assert "Release evidence meets the criteria" in historical_review
             assert records() == originals
         print("Passed scope isolation, CSRF, retry, secret redaction, and append-only review checks.")
+        har_history, har_report = check_har(owner, reader, csrf, live, state)
+        capture_report, capture_path = check_browser_capture(owner, reader, csrf, live)
+        assert all(b"BROWSER_SECRET" not in file.read_bytes() for file in state.glob("rustscope.sqlite*"))
     finally:
         server.terminate()
         server.wait(timeout=10)
 
+        assert not re.search(r"(HAR_SECRET|BROWSER_SECRET)", server.stdout.read())
+
     # Reopen the existing demo project with the test flag disabled.
     del env["RUSTSCOPE_DEMO"]
-    server = subprocess.Popen([binary], env=env, stdout=subprocess.PIPE, text=True)
+    server = subprocess.Popen([binary], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
         line = server.stdout.readline()
         assert line.startswith("RustScope http://127.0.0.1:"), line
@@ -471,9 +641,16 @@ def run(binary, state, output=None, rounds_dir=None):
         assert restored_history.count(f'href="{saved_report}"') == 1
         _, separate_history = owner.request(project + header_history)
         assert "No header reviews yet" in separate_history and reports["fixed"] not in separate_history
+        assert har_report in owner.request(har_history)[1]
+        assert "6 total · 4 reviewed · 2 skipped" in owner.request(har_report)[1]
+        assert owner.request(capture_path, {"csrf": csrf})[0] == capture_report
+        assert "Browser Capture Report" in owner.request(capture_report)[1]
+        print("Passed capture session authorization, scope, cancellation, empty preview, and idempotent save checks.")
+        print("Passed HAR scope, limits, per-response findings, pagination, redaction, and history reopening checks.")
     finally:
         server.terminate()
         server.wait(timeout=10)
+        assert not re.search(r"(HAR_SECRET|BROWSER_SECRET)", server.stdout.read())
 
 
 if __name__ == "__main__":

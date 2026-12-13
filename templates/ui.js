@@ -62,39 +62,57 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  const filters = find(".filters");
+  const filters = find("#catalog .filters");
   if (filters) {
-    const entries = [...document.querySelectorAll(".catalog-entry")];
+    const groups = [...document.querySelectorAll(".catalog-category")];
     const search = find("#rule-search");
     const category = find("#category");
     const method = find("#method");
-    for (const select of [category, method]) {
-      const values = new Set(entries.map(entry => entry.dataset[select.id]));
-      const labels = {A: "A · Direct evidence", S: "S · Source analysis", E: "E · Manual review", X: "X · Extension"};
-      for (const value of values) {
-        select.add(new Option(select === method ? labels[value] ?? value : value, value));
-      }
+    const status = find("#catalog-status");
+    const total = status.textContent;
+    const empty = find("#no-rules");
+    const clear = find("#clear-catalog-filters");
+    const entries = [...document.querySelectorAll(".catalog-entry")];
+    const labels = {A: "A · Direct evidence", S: "S · Source analysis", E: "E · Manual review", X: "X · RustScope extension"};
+    for (const value of new Set(entries.map(entry => entry.dataset.method))) {
+      method.add(new Option(labels[value] ?? value, value));
     }
     function filter() {
       const query = search.value.trim().toLowerCase();
-      let visible = 0;
-      for (const entry of entries) {
-        const {id, name, category: group, method: type} = entry.dataset;
-        entry.hidden = !(id + " " + name).toLowerCase().includes(query)
-          || Boolean(category.value && group !== category.value)
-          || Boolean(method.value && type !== method.value);
-        if (!entry.hidden) visible++;
+      const active = Boolean(query || category.value || method.value);
+      let matchingChecks = 0;
+      let matchingCategories = 0;
+      for (const group of groups) {
+        const label = group.dataset.category;
+        const categoryMatches = !category.value || label === category.value;
+        const labelMatches = label.toLowerCase().includes(query);
+        let count = 0;
+        for (const entry of group.querySelectorAll(".catalog-entry")) {
+          const {id, name, method: type} = entry.dataset;
+          entry.hidden = !categoryMatches || Boolean(method.value && type !== method.value)
+            || !(labelMatches || `${id} ${name}`.toLowerCase().includes(query));
+          if (!entry.hidden) count++;
+          if (!active) entry.open = false;
+        }
+        group.hidden = count === 0;
+        group.open = active && count > 0;
+        matchingChecks += count;
+        if (count) matchingCategories++;
       }
-      find("#no-rules").hidden = visible > 0;
-      find("#catalog-status").textContent = `${visible} of ${entries.length} rules`;
+      empty.hidden = matchingChecks > 0;
+      clear.hidden = !active;
+      status.textContent = active
+        ? `${matchingChecks} matching ${matchingChecks === 1 ? "check" : "checks"} · ${matchingCategories} ${matchingCategories === 1 ? "category" : "categories"}`
+        : total;
     }
     filters.hidden = false;
     filters.addEventListener("input", filter);
-    find("#no-rules button").addEventListener("click", () => {
+    clear.addEventListener("click", () => {
       search.value = category.value = method.value = "";
       filter();
       search.focus();
     });
+    filter();
   }
   function followFragment() {
     const hash = location.hash;
