@@ -1,22 +1,24 @@
-use super::{lock_state, state};
+use super::{
+    lock_state,
+    services::{self, archive, report_number, structured},
+    state,
+};
 use crate::{
     auth,
-    domain::{Rule, catalog, extensions, imported_header_rules},
+    domain::{Rule, SUPPORTED_OWASP_CATEGORIES, catalog, imported_header_rules, is_excluded_rule},
     legacy_evidence,
     llm::{self, Analysis, LegacyGuidance, Provider, Settings},
-    model::{HarEntry, Project},
     report::{INSUFFICIENT, Report},
     storage::Store,
 };
 use anyhow::{Context, Result, bail, ensure};
-use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
+use serde_json::Value;
 #[cfg(unix)]
 use std::io::{BufRead, BufReader, Read};
 use std::{
     fs::{File, OpenOptions},
     io::Write,
-    path::Path,
+    path::PathBuf,
 };
 
 const HELP: &str = "RustScope — security report interpretation
@@ -31,23 +33,43 @@ Usage:
   rustscope run PROJECT
   rustscope history PROJECT
   rustscope show PROJECT REPORT [-j]
-  rustscope --connect [openai|anthropic|gemini|ollama|openai-compatible]
-  rustscope ai PROJECT REPORT [-r]
+  rustscope --connect [PROVIDER]
+  rustscope providers
+  rustscope provider add
+  rustscope provider edit|remove|test|use PROFILE
+  rustscope models PROFILE
+  rustscope ai PROJECT REPORT [-r] [--provider PROFILE] [--model MODEL]
+  rustscope webapp [--port PORT]
 
 Use report IDs from history. Existing reports can be viewed without a provider.";
 
+pub(super) fn startup(args: &[String]) -> bool {
+    match args {
+        [] => print_help(),
+        [arg] if matches!(arg.as_str(), "-h" | "--help") => print_help(),
+        [arg] if matches!(arg.as_str(), "-V" | "--version") => {
+            println!("rustscope {}", env!("CARGO_PKG_VERSION"));
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn print_help() {
+    println!("{HELP}\n\nSupported OWASP Top 10:2025 categories");
+    for (id, title) in SUPPORTED_OWASP_CATEGORIES {
+        println!("  {id} — {title}");
+    }
+    println!("Coverage is limited to available report evidence.");
+}
+
 pub(super) async fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if startup(&args) {
+        return Ok(());
+    }
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
-        [] | ["-h" | "--help"] => {
-            println!("{HELP}");
-            return Ok(());
-        }
-        ["-V" | "--version"] => {
-            println!("rustscope {}", env!("CARGO_PKG_VERSION"));
-            return Ok(());
-        }
         ["account", _]
         | ["ls"]
         | ["new", _]
@@ -57,10 +79,19 @@ pub(super) async fn run() -> Result<()> {
         | ["history", _]
         | ["show", _, _]
         | ["show", _, _, "-j"]
-        | ["ai", _, _]
-        | ["ai", _, _, "-r"]
+        | ["providers"]
+        | ["provider", "add"]
+        | ["provider", "edit" | "remove" | "test" | "use", _]
+        | ["models", _]
         | ["--connect"]
         | ["--connect", _] => {}
+        ["ai", _, _, flags @ ..] => {
+            AnalysisOptions::parse(flags)?;
+        }
+        ["webapp"] => return super::web::serve(3100).await,
+        ["webapp", "--port", port] => {
+            return super::web::serve(port.parse().context("Invalid port")?).await;
+        }
         _ => bail!("Invalid command. Run rustscope --help."),
     }
 
@@ -85,39 +116,20 @@ pub(super) async fn run() -> Result<()> {
             }
         }
         ["new", id] => {
-            ensure!(
-                auth::label(id),
-                "Project ID must use 1–80 bytes of letters, numbers, periods, hyphens or underscores"
-            );
-            let project = Project {
-                id: (*id).to_owned(),
-                name: (*id).to_owned(),
-                base: String::new(),
-                expires: 0,
-                challenge: String::new(),
-                verified: false,
-                demo: false,
-                upgrade: false,
-            };
-            store
-                .create(&user, &project)
-                .await
-                .context("Could not create project; check that its ID is unused")?;
+            services::create_project(&store, &user, id).await?;
             println!("Created project {id}");
         }
         ["project", "member", project, member, role] => {
-            ensure!(
-                *member != user && auth::account_exists(&dir, member),
-                "Choose an existing account other than the owner"
-            );
-            store.member(&user, project, member, role).await?;
+            services::member(&store, &dir, &user, project, member, role).await?;
             println!("{member} is now a {role} on {project}");
         }
         ["import", project, path] => {
             store.owner(&user, project).await?;
-            let report = Report::read(Path::new(path))?;
-            let id = store.save_import(&user, project, &report).await?;
-            println!("i:{id} · {}", clean(&report.title));
+            let path = PathBuf::from(path);
+            let report = tokio::task::spawn_blocking(move || Report::read(&path)).await??;
+            let title = clean(&report.title);
+            let id = store.save_import(&user, project, report).await?;
+            println!("i:{id} · {title}");
         }
         ["run", project] => {
             let (id, _) = store
@@ -126,16 +138,78 @@ pub(super) async fn run() -> Result<()> {
                 .first()
                 .copied()
                 .context("Import a report with rustscope import PROJECT FILE first")?;
-            generate(&store, &user, project, &format!("i:{id}"), false, &mut tty).await?;
+            generate(
+                &store,
+                &user,
+                project,
+                &format!("i:{id}"),
+                AnalysisOptions::default(),
+                &mut tty,
+            )
+            .await?;
         }
-        ["history", project] => history(&store, &user, project).await?,
+        ["history", project] => {
+            for (_, row) in services::history(&store, &user, project).await? {
+                println!("{row}");
+            }
+        }
         ["show", project, report, ..] => {
             show(&store, &user, project, report, args.len() == 4).await?
         }
-        ["ai", project, report, ..] => {
-            generate(&store, &user, project, report, args.len() == 4, &mut tty).await?
+        ["ai", project, report, flags @ ..] => {
+            generate(
+                &store,
+                &user,
+                project,
+                report,
+                AnalysisOptions::parse(flags)?,
+                &mut tty,
+            )
+            .await?
         }
-        ["--connect", ..] => setup(&store, &user, &mut tty, args.get(1).copied()).await?,
+        ["--connect", ..] => {
+            setup(&store, &user, &mut tty, args.get(1).copied(), None, false).await?
+        }
+        ["providers"] => {
+            for profile in store.profiles(&user).await? {
+                println!(
+                    "{}\t{}\t{}{}",
+                    clean(&profile.name),
+                    profile.settings.provider,
+                    clean(&profile.settings.model),
+                    if profile.is_default { "\tdefault" } else { "" }
+                );
+            }
+        }
+        ["provider", "add"] => {
+            let name = tty.ask("Profile name: ")?;
+            ensure!(auth::label(&name), "Invalid profile name");
+            setup(&store, &user, &mut tty, None, Some(&name), false).await?;
+        }
+        ["provider", "edit", name] => {
+            setup(&store, &user, &mut tty, None, Some(name), true).await?
+        }
+        ["provider", "remove", name] => {
+            if tty
+                .ask("Remove this profile? [y/N] ")?
+                .eq_ignore_ascii_case("y")
+            {
+                store.remove_profile(&user, name).await?;
+            }
+        }
+        ["provider", "use", name] => store.use_profile(&user, name).await?,
+        ["provider", "test", name] | ["models", name] => {
+            let (settings, key) = store.configured(&user, Some(name), None).await?;
+            let models = llm::models(&settings, key.as_deref()).await?;
+            if args[0] == "models" {
+                for model in models {
+                    println!("{model}");
+                }
+            } else {
+                services::check_model(&settings, &models)?;
+                println!("Connected · model listed");
+            }
+        }
         _ => unreachable!(),
     }
     Ok(())
@@ -224,109 +298,14 @@ fn clean(value: &str) -> String {
         .collect()
 }
 
-async fn history(store: &Store, user: &str, project: &str) -> Result<()> {
-    let (_, role) = store.access(user, project).await?;
-    let mut rows = Vec::new();
-    for (id, at) in store.imports(user, project).await? {
-        rows.push((at, format!("i:{id}\tImported report")));
-    }
-    for scan in store.scans(user, project).await? {
-        rows.push((
-            scan.at,
-            format!("s:{}\tAssessment archive\t{}", scan.id, scan.status),
-        ));
-    }
-    if role == "owner" {
-        for (id, report) in store.header_reviews(user, project).await? {
-            let kind = match report.har {
-                Some(summary) if summary.browser => "Browser Capture archive",
-                Some(_) => "HAR archive",
-                None => "Header Review",
-            };
-            rows.push((
-                report.assessed_at,
-                format!("h:{id}\t{kind}\tHTTP {}", report.status),
-            ));
-        }
-    }
-    rows.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-    for (_, row) in rows {
-        println!("{row}");
-    }
-    Ok(())
-}
-
-fn report_number(id: &str, prefix: &str) -> Result<i64> {
-    id.strip_prefix(prefix)
-        .and_then(|value| value.parse::<i64>().ok())
-        .filter(|value| *value > 0 && id == format!("{prefix}{value}"))
-        .context("Use a report ID from rustscope history")
-}
-
-async fn archive(store: &Store, user: &str, project: &str, id: &str) -> Result<Value> {
-    Ok(if let Some(scan_id) = id.strip_prefix("s:") {
-        let scan = store
-            .scans(user, project)
-            .await?
-            .into_iter()
-            .find(|scan| scan.id == scan_id)
-            .context("Assessment archive not found")?;
-        let reviews = store.reviews(user, project, scan_id).await?;
-        let resource = url::Url::parse(&scan.target)
-            .ok()
-            .filter(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
-            .map(|url| {
-                let path = hex::encode(Sha256::digest(url.path().as_bytes()));
-                format!("{} (path/{path})", url.origin().ascii_serialization())
-            })
-            .unwrap_or_else(|| "[redacted]".into());
-        json!({
-            "report_id": id, "project_id": project, "type": "live_assessment",
-            "status": scan.status, "release": scan.release, "environment": scan.environment,
-            "resource": resource, "assessed_at": scan.observed_at,
-            "deterministic_findings": scan.results, "reviewer_decisions": reviews, "ai_guidance": null,
-        })
-    } else {
-        let review = report_number(id, "h:")?;
-        let report = store.header_review(user, project, review).await?;
-        let mut data = json!({
-            "report_id": id, "project_id": project, "type": "header_review",
-            "http_status": report.status, "assessed_at": report.assessed_at, "resource": report.target,
-            "deterministic_findings": report.observations,
-            "ai_guidance": store.guidance(user, project, review).await?,
-        });
-        if let Some(summary) = report.har {
-            data["type"] = json!(if summary.browser {
-                "browser_capture_archive"
-            } else {
-                "har_archive"
-            });
-            data["recorded_entries"] = json!(
-                store
-                    .har_entries(review, 0, summary.total)
-                    .await?
-                    .into_iter()
-                    .map(|entry| match entry {
-                        HarEntry::Reviewed {
-                            method,
-                            status,
-                            target,
-                            observations,
-                        } => json!({
-                            "Reviewed": {"method": method, "status": status, "target": target,
-                                "deterministic_findings": observations}
-                        }),
-                        HarEntry::Skipped(reason) => json!({"Skipped": reason}),
-                    })
-                    .collect::<Vec<_>>()
-            );
-            data["archive_summary"] = json!(summary);
-        }
-        data
-    })
-}
-
 async fn show(store: &Store, user: &str, project: &str, id: &str, as_json: bool) -> Result<()> {
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&services::export(store, user, project, id).await?)?
+        );
+        return Ok(());
+    }
     let analysis = store.analysis(user, project, id).await?;
     if id.starts_with("i:") {
         let report = store
@@ -334,20 +313,12 @@ async fn show(store: &Store, user: &str, project: &str, id: &str, as_json: bool)
             .await?;
         return display(id, &report, analysis.as_ref(), as_json);
     }
-    let mut data = archive(store, user, project, id).await?;
-    if let Some(analysis) = analysis {
-        let report = Report::archive(&data);
-        data["analysis"] = structured(id, &report, Some(&analysis));
-    }
-    if as_json {
-        println!("{}", serde_json::to_string_pretty(&data)?);
-        return Ok(());
-    }
+    let data = archive(store, user, project, id).await?;
     print_archive(id, &data)?;
-    if !data["analysis"].is_null() {
-        let analysis: Analysis = serde_json::from_value(data["analysis"]["ai_guidance"].clone())?;
+    if let Some(analysis) = analysis {
         display(id, &Report::archive(&data), Some(&analysis), false)?;
     }
+
     Ok(())
 }
 
@@ -389,7 +360,14 @@ fn print_archive(id: &str, data: &Value) -> Result<()> {
             println!(
                 "{} · {} · {}",
                 clean(decision["rule"].as_str().unwrap_or_default()),
-                clean(decision["decision"].as_str().unwrap_or_default()),
+                if decision["assessment_scope"] == "out_of_scope" {
+                    format!(
+                        "Out of scope · Recorded decision {}",
+                        clean(decision["decision"].as_str().unwrap_or_default())
+                    )
+                } else {
+                    clean(decision["decision"].as_str().unwrap_or_default())
+                },
                 clean(&legacy_evidence::evidence(
                     decision["rationale"].as_str().unwrap_or_default()
                 ))
@@ -406,7 +384,6 @@ fn print_findings(observations: &Value) {
     println!("Deterministic findings");
     let mut rules = imported_header_rules();
     rules.extend(catalog());
-    rules.extend(extensions());
     print_observations(observations, &rules);
 }
 
@@ -417,12 +394,17 @@ fn print_observations(observations: &Value, rules: &[Rule]) {
         println!(
             "{} · {} · {}",
             clean(rule),
-            clean(outcome),
+            if item["assessment_scope"] == "out_of_scope" {
+                format!("Out of scope · Recorded outcome {}", clean(outcome))
+            } else {
+                clean(outcome)
+            },
             clean(&legacy_evidence::evidence(
                 item["observed"].as_str().unwrap_or_default()
             ))
         );
         if outcome == "Finding"
+            && item["assessment_scope"] != "out_of_scope"
             && let Some(entry) = rules.iter().find(|r| r.id == rule)
         {
             println!("  Built-in remediation: {}", clean(entry.remediation));
@@ -439,31 +421,18 @@ fn print_guidance(guidance: &LegacyGuidance) {
     );
     for item in &guidance.items {
         println!(
-            "{} · AI priority {}\n  {}\n  Suggested fix: {}",
+            "{}{} · AI priority {}\n  {}\n  Suggested fix: {}",
             clean(&item.rule_id),
+            if is_excluded_rule(&item.rule_id) {
+                " · Out of scope (historical guidance)"
+            } else {
+                ""
+            },
             item.priority,
             clean(&item.explanation),
             clean(&item.fix)
         );
     }
-}
-
-fn structured(id: &str, report: &Report, analysis: Option<&Analysis>) -> Value {
-    json!({
-        "report_id": id,
-        "title": report.title,
-        "existing_findings": report.findings.iter().enumerate().map(|(index, finding)| json!({
-            "finding": index + 1,
-            "title": finding.title,
-            "rule_id": finding.rule_id,
-            "recorded_category": finding.category,
-            "recorded_severity": finding.severity,
-            "supporting_evidence": finding.evidence,
-            "remediation_priority": finding.severity.priority(),
-        })).collect::<Vec<_>>(),
-        "limitations": INSUFFICIENT,
-        "ai_guidance": analysis,
-    })
 }
 
 fn display(id: &str, report: &Report, analysis: Option<&Analysis>, as_json: bool) -> Result<()> {
@@ -477,7 +446,12 @@ fn display(id: &str, report: &Report, analysis: Option<&Analysis>, as_json: bool
     println!("{id} · {}", clean(&report.title));
     if let Some(analysis) = analysis {
         println!(
-            "AI executive summary · {}",
+            "{} · {}",
+            if analysis.scope_version.is_none() {
+                "Historical AI executive summary"
+            } else {
+                "AI executive summary"
+            },
             clean(&analysis.guidance.executive_summary)
         );
         println!(
@@ -488,16 +462,32 @@ fn display(id: &str, report: &Report, analysis: Option<&Analysis>, as_json: bool
         println!("Generated at Unix {}", analysis.generated_at);
     }
     println!("Existing findings");
+    if !report.http_responses.is_empty() {
+        println!("Recorded HTTP coverage · {}", report.coverage());
+    }
     if report.findings.is_empty() {
         println!("No findings recorded.");
     }
     for (index, finding) in report.findings.iter().enumerate() {
+        let scope = finding.assessment_scope();
+        let classification = match scope {
+            "out_of_scope" => " · Out of scope".into(),
+            "unclassified" => " · OWASP category unclassified".into(),
+            _ => finding
+                .owasp_category()
+                .map_or_else(String::new, |id| format!(" · {id}:2025")),
+        };
         println!(
-            "{}. {} · Recorded severity {:?} · Remediation priority {}",
+            "{}. {}{} · Recorded severity {:?}{}",
             index + 1,
             clean(&finding.title),
+            classification,
             finding.severity,
-            finding.severity.priority()
+            if scope == "in_scope" {
+                format!(" · Remediation priority {}", finding.severity.priority())
+            } else {
+                String::new()
+            }
         );
         println!(
             "   Supporting evidence · {}",
@@ -507,7 +497,18 @@ fn display(id: &str, report: &Report, analysis: Option<&Analysis>, as_json: bool
                 clean(&finding.evidence)
             }
         );
-        if let Some(item) = analysis.and_then(|value| value.guidance.findings.get(index)) {
+        if let Some(item) = analysis.and_then(|value| {
+            value
+                .guidance
+                .findings
+                .iter()
+                .find(|item| item.finding == index + 1)
+        }) {
+            match scope {
+                "out_of_scope" => println!("   Historical guidance · Out of scope"),
+                "unclassified" => println!("   Historical guidance · Unclassified"),
+                _ => {}
+            }
             println!("   AI risk explanation · {}", clean(&item.risk_explanation));
             println!(
                 "   AI recommended remediation · {}",
@@ -527,47 +528,33 @@ async fn generate(
     user: &str,
     project: &str,
     id: &str,
-    replace: bool,
+    options: AnalysisOptions<'_>,
     tty: &mut Terminal,
 ) -> Result<()> {
-    let (report, legacy) = if id.starts_with("i:") {
-        (
-            store
-                .imported(user, project, report_number(id, "i:")?)
-                .await?,
-            None,
-        )
-    } else {
-        let archive = archive(store, user, project, id).await?;
-        (
-            Report::archive(&archive),
-            archive
-                .get("ai_guidance")
-                .filter(|value| !value.is_null())
-                .cloned(),
-        )
-    };
-    if !replace {
+    let (report, legacy) = services::analysis_input(store, user, project, id).await?;
+    if !options.replace && options.profile.is_none() && options.model.is_none() {
         if let Some(saved) = store.analysis(user, project, id).await? {
             return display(id, &report, Some(&saved), false);
         }
-        if let Some(legacy) = legacy {
-            print_guidance(&serde_json::from_value(legacy)?);
+        if let Some(legacy) = &legacy {
+            print_guidance(&serde_json::from_value(legacy.clone())?);
             return Ok(());
         }
     }
     store.owner(user, project).await?;
-    if report.findings.is_empty() {
+    if report.in_scope_count() == 0 {
+        println!("No recorded findings are eligible for guidance in the current scope.");
         return display(id, &report, None, false);
     }
     ensure!(
-        report.findings.len() <= 50,
-        "Analysis supports up to 50 findings. Import a smaller report."
+        report.in_scope_count() <= 50,
+        "Analysis supports up to 50 eligible findings. Import a smaller report."
     );
     let (settings, key) = store
-        .connection(user)
-        .await?
-        .context("Configure a provider with rustscope --connect")?;
+        .configured(user, options.profile, options.model)
+        .await?;
+    let replace =
+        options.replace || legacy.is_some() || store.analysis(user, project, id).await?.is_some();
     let endpoint = settings.validate()?;
     writeln!(
         tty.output,
@@ -586,8 +573,19 @@ async fn generate(
     {
         return Ok(());
     }
-    let analysis = llm::analyze(&settings, key.as_deref(), &report).await?;
-    store.save_analysis(user, project, id, &analysis).await?;
+    let analysis = services::generate(
+        store,
+        services::AnalysisRequest {
+            user,
+            project,
+            id,
+            report: &report,
+            settings: &settings,
+            key: key.as_deref(),
+            regenerate: options.replace,
+        },
+    )
+    .await?;
     display(id, &report, Some(&analysis), false)
 }
 
@@ -596,26 +594,69 @@ async fn setup(
     user: &str,
     tty: &mut Terminal,
     provider: Option<&str>,
+    name: Option<&str>,
+    edit: bool,
 ) -> Result<()> {
-    let provider: Provider = match provider {
-        Some(provider) => provider.parse()?,
-        None => tty
-            .ask("Provider (openai, anthropic, gemini, ollama, openai-compatible): ")?
-            .parse()?,
+    let existing = if let Some(name) = name.filter(|_| edit) {
+        Some(
+            store
+                .connection(user, Some(name))
+                .await?
+                .context("Profile not found")?,
+        )
+    } else {
+        None
     };
-    let existing = store
-        .connection(user)
-        .await?
-        .filter(|(settings, _)| settings.provider == provider);
-    let mut settings = Settings::defaults(provider, String::new());
-    if let Some((saved, _)) = &existing {
-        settings.endpoint.clone_from(&saved.endpoint);
-        settings.model.clone_from(&saved.model);
-        settings.timeout_seconds = saved.timeout_seconds;
-        settings.max_output_tokens = saved.max_output_tokens;
-    }
+    let provider: Provider = match (provider, &existing) {
+        (Some(provider), _) => provider.parse()?,
+        (_, Some((settings, _))) => {
+            let value = tty.ask(&format!("Provider [{}]: ", settings.provider))?;
+            if value.is_empty() {
+                settings.provider
+            } else {
+                value.parse()?
+            }
+        }
+        _ => tty.ask("Provider: ")?.parse()?,
+    };
+    let connect = name.is_none();
+    let (name, existing) = if connect {
+        let profiles = store.profiles(user).await?;
+        let name = profiles
+            .iter()
+            .find(|profile| profile.name == provider.id() && profile.settings.provider == provider)
+            .or_else(|| {
+                profiles
+                    .iter()
+                    .find(|profile| profile.is_default && profile.settings.provider == provider)
+            })
+            .map(|profile| profile.name.clone())
+            .unwrap_or_else(|| provider.id().into());
+        let existing = store.connection(user, Some(&name)).await?;
+        ensure!(
+            existing
+                .as_ref()
+                .is_none_or(|(settings, _)| settings.provider == provider),
+            "A different provider already uses this profile name. Use rustscope provider add."
+        );
+        (name, existing)
+    } else {
+        (name.context("Profile name is required")?.into(), existing)
+    };
+    let edit = edit || existing.is_some();
+    let mut settings = existing
+        .as_ref()
+        .filter(|(settings, _)| settings.provider == provider)
+        .map(|(settings, _)| settings.clone())
+        .unwrap_or_else(|| Settings::defaults(provider, String::new()));
     let endpoint = tty.ask("API base URL (Enter keeps default or existing): ")?;
+    if !endpoint.is_empty() {
+        settings.endpoint = endpoint;
+    }
     let model = tty.ask("Model ID (Enter keeps existing): ")?;
+    if !model.is_empty() {
+        settings.model = model;
+    }
     let timeout = tty.ask(&format!(
         "Request timeout in seconds [{}]: ",
         settings.timeout_seconds
@@ -624,17 +665,17 @@ async fn setup(
         "Maximum output tokens [{}]: ",
         settings.max_output_tokens
     ))?;
-    if !endpoint.is_empty() {
-        settings.endpoint = endpoint;
-    }
-    if !model.is_empty() {
-        settings.model = model;
-    }
+    let temperature = tty.ask("Temperature (Enter keeps existing, auto clears): ")?;
     if !timeout.is_empty() {
         settings.timeout_seconds = timeout.parse().context("Invalid timeout")?;
     }
     if !tokens.is_empty() {
         settings.max_output_tokens = tokens.parse().context("Invalid output token count")?;
+    }
+    if temperature == "auto" {
+        settings.temperature = None;
+    } else if !temperature.is_empty() {
+        settings.temperature = Some(temperature.parse().context("Invalid temperature")?);
     }
     let url = settings.validate()?;
     writeln!(
@@ -646,27 +687,50 @@ async fn setup(
         rpassword::prompt_password("API key (Enter keeps existing for this URL, or skips): ")?;
     let key = if entered.is_empty() {
         existing
-            .filter(|(saved, _)| saved.endpoint == settings.endpoint)
+            .filter(|(saved, _)| {
+                saved.endpoint == settings.endpoint && saved.provider == settings.provider
+            })
             .and_then(|(_, key)| key)
     } else {
-        ensure!(
-            entered.len() <= 4096 && entered.bytes().all(|byte| byte.is_ascii_graphic()),
-            "Invalid API key"
-        );
         Some(entered)
     };
-    ensure!(
-        !provider.requires_key() || key.is_some(),
-        "This provider requires an API key"
-    );
-    ensure!(
-        key.as_ref()
-            .is_none_or(|key| !settings.model.contains(key) && !settings.endpoint.contains(key)),
-        "API keys must appear only in the credential field"
-    );
     store
-        .save_connection(user, &settings, key.as_deref())
+        .save_profile(user, &name, &settings, key.as_deref(), edit)
         .await?;
-    println!("Provider settings saved");
+    if connect {
+        store.use_profile(user, &name).await?;
+    }
+    println!("Provider settings saved · {name}");
     Ok(())
+}
+
+#[derive(Default)]
+struct AnalysisOptions<'a> {
+    replace: bool,
+    profile: Option<&'a str>,
+    model: Option<&'a str>,
+}
+
+impl<'a> AnalysisOptions<'a> {
+    fn parse(mut args: &[&'a str]) -> Result<Self> {
+        let mut options = Self::default();
+        while !args.is_empty() {
+            args = match args {
+                ["-r", rest @ ..] if !options.replace => {
+                    options.replace = true;
+                    rest
+                }
+                ["--provider", value, rest @ ..] if options.profile.is_none() => {
+                    options.profile = Some(value);
+                    rest
+                }
+                ["--model", value, rest @ ..] if options.model.is_none() => {
+                    options.model = Some(value);
+                    rest
+                }
+                _ => bail!("Invalid analysis options"),
+            };
+        }
+        Ok(options)
+    }
 }

@@ -9,4 +9,4 @@ mod storage;
 #[cfg(test)]
 mod test_http;
 
-pub use app::run;
+pub use app::{run, startup};

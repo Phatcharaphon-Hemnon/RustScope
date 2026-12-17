@@ -10,12 +10,6 @@ A02 Security Misconfiguration	A02-03	A	Debug mode	Review the deployed configurat
 A02 Security Misconfiguration	A02-04	A	Directory listing	Check the relevant location configuration for directory listing that violates policy.	Disable directory listing at the location.
 A02 Security Misconfiguration	A02-05	A	Page framing	Compare effective CSP frame-ancestors or X-Frame-Options with the framing policy for the HTML page.	Configure which origins may frame the page.
 A02 Security Misconfiguration	A02-06	A	Data caching	For pages classified as sensitive, compare Cache-Control with the no-store requirement.	Set the header for the data classification.
-A03 Software Supply Chain Failures	A03-01	A	Dependency advisories	Compare names, sources and versions in Cargo.lock against active RustSec vulnerability advisories.	Update to an unaffected version and rescan.
-A03 Software Supply Chain Failures	A03-02	A	Unmaintained packages	Treat RustSec unmaintained advisories as a separate maintenance risk.	Find a replacement package or assign a maintainer.
-A03 Software Supply Chain Failures	A03-03	A	Dependency sources	Compare resolved sources with the team's approved registry.	Use reviewed and approved sources.
-A03 Software Supply Chain Failures	A03-04	A	Lockfile enforcement	Compare application build configuration with the lockfile policy and CI evidence.	Require locked versions in builds.
-A03 Software Supply Chain Failures	A03-05	A	CI tool versions	Review supported CI workflows for external steps that violate immutable pinning policy.	Pin the reviewed revision.
-A03 Software Supply Chain Failures	A03-06	E	Component inventory	Compare the SBOM from the same build with dependencies shipped for the release target and features.	Generate the SBOM from the same release build.
 A04 Cryptographic Failures	A04-01	A	Password form page	Check the final URL and HTML for a password form served over HTTP.	Serve the page over HTTPS.
 A04 Cryptographic Failures	A04-02	A	Password form destination	Resolve action and formaction against the document URL and base href. Flag HTTP destinations for password forms.	Use HTTPS for every destination.
 A04 Cryptographic Failures	A04-03	A	HTTP script resources	Inspect HTTPS HTML for declared HTTP script URLs. Attribute each finding to the document.	Use HTTPS script sources.
@@ -28,33 +22,15 @@ A05 Injection	A05-03	S	HTML	Identify user values rendered as raw HTML in support
 A05 Injection	A05-04	S	SQL identifiers	Review request-controlled column names and sort directions.	Map accepted values to fixed choices.
 A05 Injection	A05-05	S	Document database filters	Check whether user JSON reaches filters without restricting allowed fields and operators.	Build filters from a defined schema.
 A05 Injection	A05-06	S	Template source	Review locations where request text is used as template source.	Use a fixed template and pass data as variables.
-A06 Insecure Design	A06-01	E	Separation of duties	Compare the workflow and CI results with rules requiring distinct requesters and approvers.	Separate approval permissions.
-A06 Insecure Design	A06-02	E	Required workflow steps	Compare state diagrams with tests for transitions forbidden by policy.	Validate state before allowing a transition.
-A06 Insecure Design	A06-03	E	Duplicate operations	Check repeated business operation tests for duplicate records.	Use an operation identifier and prevent duplicate writes.
-A06 Insecure Design	A06-04	E	Business limits	Compare boundary tests with limits set by the owner.	Enforce the limit on the backend.
-A06 Insecure Design	A06-05	E	Concurrent operations	Compare concurrent CI results with invariants such as remaining seat count.	Use transactions or concurrency controls.
-A06 Insecure Design	A06-06	E	Sensitive operation confirmation	Compare the workflow and tests to check that approval is bound to the confirmed operation details.	Bind approval to the operation's values and version.
 A07 Authentication Failures	A07-01	E	Reset token expiry	Compare token expiry with test results after the deadline.	Enforce expiry on the server.
 A07 Authentication Failures	A07-02	E	Reset token reuse	Check results for reuse of the same token after a successful reset.	Invalidate tokens after use.
 A07 Authentication Failures	A07-03	E	Sign-out	Compare post-sign-out CI results with the session revocation policy.	Revoke the session using the applicable mechanism.
 A07 Authentication Failures	A07-04	E	Session rotation	Check that tests show a fresh session after authentication.	Issue a new session after sign-in.
 A07 Authentication Failures	A07-05	E	Administrator MFA	Review identity provider policy and CI results for administrator roles.	Require a second factor for the specified groups.
 A07 Authentication Failures	A07-06	E	Failed sign-in limits	Compare supplied configuration and test results with delay or rate-limit policy.	Apply the policy's sign-in limits.
-A08 Software or Data Integrity Failures	A08-01	E	Release signatures	Compare evidence of pre-deployment signature verification with the authorized signers.	Verify signatures and signers before use.
-A08 Software or Data Integrity Failures	A08-02	E	Artifact digest	Compare the approved digest with the installed digest for the same build.	Deploy using the approved digest.
-A08 Software or Data Integrity Failures	A08-03	E	Build provenance	Verify that provenance is bound to the expected repository, revision and artifact.	Record and verify build provenance.
-A08 Software or Data Integrity Failures	A08-04	A	External scripts	Check integrity attributes for scripts covered by the SRI policy.	Pin the hash of the approved resource.
-A08 Software or Data Integrity Failures	A08-05	E	Signed imports	Review CI results for an invalid file signature and the actual import outcome.	Stop imports when verification fails.
-A08 Software or Data Integrity Failures	A08-06	E	Release approval	Compare the release record with approval evidence for the same artifact version.	Bind approval to the digest and revision.
 A09 Security Logging and Alerting Failures	A09-01	E	Sign-in events	Compare simulated CI events with logs from the same time window.	Log the result and timestamp with secrets redacted.
 A09 Security Logging and Alerting Failures	A09-02	E	Permission change events	Compare test events with audit logs for the actor, target and outcome required by policy.	Add the required audit events.
 A09 Security Logging and Alerting Failures	A09-03	A	Secrets in logs	Check sample logs for readable synthetic test secrets.	Redact values at the logging boundary.
 A09 Security Logging and Alerting Failures	A09-04	E	Alert routing	Match event IDs with evidence that alerts reached the required channel within the policy deadline.	Configure recipients and test delivery.
 A09 Security Logging and Alerting Failures	A09-05	E	Log retention	Compare effective retention with the policy for each log type.	Adjust retention and deletion settings.
 A09 Security Logging and Alerting Failures	A09-06	E	Audit log modification access	Compare the app account's audit storage permissions with the access matrix.	Restrict deletion and modification.
-A10 Mishandling of Exceptional Conditions	A10-01	E	Authorization service outage	Compare CI decisions during authorization service outages with policy.	Deny access on failure where policy requires it.
-A10 Mishandling of Exceptional Conditions	A10-02	E	Transaction rollback	Compare partial failure tests with the expected data state after rollback.	Wrap related changes in a transaction.
-A10 Mishandling of Exceptional Conditions	A10-03	E	Service timeouts	Check configuration and CI results for bounded waits on dependencies.	Set timeouts and explicit outcomes.
-A10 Mishandling of Exceptional Conditions	A10-04	E	Retry limits	Review retry policy and test results during persistent dependency failures.	Bound retry attempts and total duration.
-A10 Mishandling of Exceptional Conditions	A10-05	A	Error details	Review supplied error responses for stack traces or internal details exposed to users.	Return a generic message with a reference ID.
-A10 Mishandling of Exceptional Conditions	A10-06	E	Resource cleanup	Compare error-path tests with task and resource counts to confirm cleanup.	Release resources on every exit path.

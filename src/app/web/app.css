@@ -1,0 +1,65 @@
+:root {
+  color-scheme: dark;
+  --bg: #101519; --side: #141c22; --panel: #1a242c; --text: #edf3f5;
+  --muted: #a6b7c2; --line: #344551; --accent: #86e3c8; --ink: #102823;
+  --error: #ffb5ac; --field: #121b21; --hover: #24343f;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) { color-scheme: light; --bg: #f2f6f7; --side: #e8eff1; --panel: #fff; --text: #17252d; --muted: #475c69; --line: #bbccd4; --accent: #166854; --ink: #fff; --error: #9f221f; --field: #f7fafb; --hover: #d8e7eb; }
+}
+:root[data-theme="light"] {
+  color-scheme: light; --bg: #f2f6f7; --side: #e8eff1; --panel: #fff; --text: #17252d;
+  --muted: #475c69; --line: #bbccd4; --accent: #166854; --ink: #fff; --error: #9f221f; --field: #f7fafb; --hover: #d8e7eb;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); font: 1rem/1.55 system-ui, sans-serif; }
+body.signed-in { display: grid; grid-template-columns: 15rem minmax(0, 1fr); }
+aside { display: flex; flex-direction: column; min-height: 100vh; background: var(--side); border-right: 1px solid var(--line); padding: 1.5rem 1rem; }
+a { color: var(--accent); text-underline-offset: .2em; }
+a.brand, nav a { text-decoration: none; }
+.brand { color: var(--text); font-size: 1.28rem; font-weight: 750; letter-spacing: -.025em; }
+.brand span { color: var(--accent); margin-right: .3rem; }
+nav { display: grid; gap: .32rem; margin: 2rem 0; }
+nav a { color: var(--muted); border-radius: .4rem; padding: .55rem .7rem; }
+nav a[aria-current="page"], nav a:hover { color: var(--text); background: var(--hover); }
+nav a[aria-current="page"] { box-shadow: inset .18rem 0 var(--accent); }
+.theme { margin-top: auto; }
+main { width: min(100%, 76rem); padding: clamp(1.15rem, 4vw, 3.5rem); margin-inline: auto; }
+h1 { font-size: clamp(1.8rem, 4vw, 2.7rem); margin: 0 0 .65rem; line-height: 1.15; letter-spacing: -.04em; }
+h2 { font-size: 1.23rem; margin: 0 0 .8rem; }
+h3 { margin: 0 0 .6rem; font-size: 1rem; }
+p { margin: .4rem 0 1rem; }
+p, pre, small { overflow-wrap: anywhere; }
+.muted, small { color: var(--muted); }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: .65rem; padding: 1.2rem; margin: 1rem 0; }
+.login { max-width: 27rem; margin: min(11vh, 5rem) auto; padding: 2rem; }
+.login .brand { margin-bottom: 1.25rem; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .85rem; }
+.grid > .panel { margin: 0; }
+.metric { display: block; font-size: 1.45rem; font-weight: 700; overflow-wrap: anywhere; }
+.row { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
+.stack { display: grid; gap: .75rem; }
+form { display: grid; gap: .85rem; }
+label { display: grid; gap: .26rem; color: var(--muted); font-size: .9rem; }
+button, input, select, textarea { font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: .4rem; min-height: 2.55rem; padding: .42rem .68rem; width: 100%; }
+button { width: auto; cursor: pointer; }
+form > button { justify-self: start; }
+button.primary { background: var(--accent); color: var(--ink); border-color: var(--accent); font-weight: 700; }
+button:hover:not(:disabled) { filter: brightness(1.12); }
+button:disabled { opacity: .65; cursor: wait; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+pre { white-space: pre-wrap; font: .9rem/1.5 ui-monospace, monospace; padding: .7rem; background: var(--field); border-radius: .4rem; }
+.badge { border: 1px solid var(--line); border-radius: .25rem; font-size: .8rem; padding: .12rem .4rem; }
+ul { padding-inline-start: 1.3rem; }
+li { margin: .25rem 0; }
+#status { border: 1px solid var(--line); padding: .55rem .8rem; border-radius: .4rem; }
+#status.error { color: var(--error); }
+.skip { position: fixed; top: .5rem; left: .5rem; transform: translateY(-200%); background: var(--panel); padding: .5rem; }
+.skip:focus { transform: none; z-index: 1; }
+@media (max-width: 790px) {
+  body.signed-in { display: block; }
+  aside { min-height: auto; padding: 1rem; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav { display: flex; flex-wrap: wrap; margin: .7rem 0; }
+  .theme { max-width: 12rem; }
+}

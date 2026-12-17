@@ -1,6 +1,7 @@
 /target/
 /state/
 /graphify-out/
+/tests/__pycache__/
 
 # Typst sources and archives containing them
 *.typ

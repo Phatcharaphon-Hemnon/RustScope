@@ -1,6 +1,37 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub const SUPPORTED_OWASP_CATEGORIES: [(&str, &str); 6] = [
+    ("A01", "Broken Access Control"),
+    ("A02", "Security Misconfiguration"),
+    ("A04", "Cryptographic Failures"),
+    ("A05", "Injection"),
+    ("A07", "Authentication Failures"),
+    ("A09", "Security Logging and Alerting Failures"),
+];
+
+pub const EXCLUDED_OWASP_CATEGORIES: [(&str, &str); 4] = [
+    ("A03", "Software Supply Chain Failures"),
+    ("A06", "Insecure Design"),
+    ("A08", "Software or Data Integrity Failures"),
+    ("A10", "Mishandling of Exceptional Conditions"),
+];
+
+pub fn is_excluded_rule(id: &str) -> bool {
+    excluded_owasp_category(id).is_some()
+}
+
+pub fn excluded_owasp_category(id: &str) -> Option<&'static str> {
+    let id = id.trim();
+    if id.eq_ignore_ascii_case("X03-01") {
+        return Some("A03");
+    }
+    let prefix = id.split(['-', ':', ' ']).next().unwrap_or_default();
+    EXCLUDED_OWASP_CATEGORIES
+        .iter()
+        .find_map(|(category, _)| prefix.eq_ignore_ascii_case(category).then_some(*category))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Observation {
     pub rule: String,
@@ -54,7 +85,8 @@ pub fn catalog() -> Vec<Rule> {
 }
 
 pub fn extensions() -> Vec<Rule> {
-    parse_catalog(include_str!("extensions.tsv"))
+    // The separate extension catalog was retired. Imported header rules remain separate.
+    Vec::new()
 }
 
 pub fn imported_header_rules() -> Vec<Rule> {
@@ -87,20 +119,6 @@ fn parse_catalog(rows: &'static str) -> Vec<Rule> {
                     "The browser may connect over HTTP",
                     "Medium",
                 ),
-                "A03-01" => (
-                    "Cargo.lock, RustSec",
-                    "Packages from supported sources",
-                    "The same package is present at a version outside the advisory's affected range",
-                    "The installed version falls within the advisory's affected range",
-                    "Per advisory",
-                ),
-                "A03-02" => (
-                    "Cargo.lock, RustSec",
-                    "Packages from supported sources",
-                    "The same package is outside the range covered by the unmaintained advisory",
-                    "The package may no longer be maintained",
-                    "Low",
-                ),
                 "A04-01" => (
                     "HTML, final URL",
                     "Document containing a password form",
@@ -122,20 +140,6 @@ fn parse_catalog(rows: &'static str) -> Vec<Rule> {
                     "Scripts may be blocked or altered in transit",
                     "Medium",
                 ),
-                "A08-04" => (
-                    "HTML, SRI policy",
-                    "External scripts subject to the SRI policy",
-                    "The same item has a well-formed integrity attribute under the same policy",
-                    "The browser lacks the information it needs to check integrity",
-                    "Medium",
-                ),
-                "X03-01" => (
-                    "HTML, final URL, Retire.js",
-                    "HTML that declares a script filename or URL with an identifiable version",
-                    "The same item has a comparable version outside the advisory's affected range",
-                    "The declared version is within the affected range",
-                    "Per advisory",
-                ),
                 _ => (
                     evidence,
                     evidence,
@@ -144,18 +148,7 @@ fn parse_catalog(rows: &'static str) -> Vec<Rule> {
                     "Context-dependent",
                 ),
             };
-            let implemented = matches!(
-                id,
-                "A02-01"
-                    | "A02-02"
-                    | "A03-01"
-                    | "A03-02"
-                    | "A04-01"
-                    | "A04-02"
-                    | "A04-03"
-                    | "A08-04"
-                    | "X03-01"
-            );
+            let implemented = matches!(id, "A02-01" | "A02-02" | "A04-01" | "A04-02" | "A04-03");
             Some(Rule {
                 id,
                 category,
@@ -169,9 +162,7 @@ fn parse_catalog(rows: &'static str) -> Vec<Rule> {
                 closure,
                 impact,
                 severity,
-                confidence: if id == "X03-01" {
-                    "Checks declared filenames and URLs only"
-                } else if implemented {
+                confidence: if implemented {
                     "Based on directly observed evidence"
                 } else {
                     "Requires manual review of evidence"
@@ -196,6 +187,7 @@ pub enum ChangeStatus {
     Persistent,
     VerifiedFixed,
     NotComparable,
+    OutOfScope,
 }
 
 impl ChangeStatus {
@@ -205,6 +197,7 @@ impl ChangeStatus {
             Self::Persistent => "Persistent",
             Self::VerifiedFixed => "Verified fixed",
             Self::NotComparable => "Not comparable",
+            Self::OutOfScope => "Out of scope",
         }
     }
 }
@@ -222,6 +215,7 @@ pub fn compare(history: &[Round<'_>]) -> Vec<Change> {
         return vec![];
     };
     let mut open = BTreeSet::new();
+    let mut excluded = BTreeSet::new();
     let mut changes = BTreeMap::new();
     for round in history
         .iter()
@@ -233,6 +227,10 @@ pub fn compare(history: &[Round<'_>]) -> Vec<Change> {
         }
         let mut current = BTreeMap::new();
         for obs in round.observations {
+            if is_excluded_rule(&obs.rule) {
+                excluded.insert((obs.rule.as_str(), obs.item.as_str()));
+                continue;
+            }
             let outcome = current
                 .entry((obs.rule.as_str(), obs.item.as_str()))
                 .or_insert(obs.outcome);
@@ -262,6 +260,9 @@ pub fn compare(history: &[Round<'_>]) -> Vec<Change> {
             }
         }
     }
+    for key in excluded {
+        changes.insert(key, ChangeStatus::OutOfScope);
+    }
     changes
         .into_iter()
         .map(|((rule, item), status)| Change {
@@ -280,24 +281,52 @@ mod tests {
     fn canonical_inventory() {
         let rules = catalog();
         let ids: BTreeSet<_> = rules.iter().map(|r| r.id).collect();
-        assert_eq!(ids.len(), 60);
-        for c in 1..=10 {
+        assert_eq!(ids.len(), 36);
+        for (id, title) in SUPPORTED_OWASP_CATEGORIES {
             for n in 1..=6 {
-                assert!(ids.contains(format!("A{c:02}-{n:02}").as_str()));
+                assert!(ids.contains(format!("{id}-{n:02}").as_str()));
             }
+            assert!(
+                rules
+                    .iter()
+                    .any(|rule| rule.category == format!("{id} {title}"))
+            );
         }
-        assert_eq!(
-            rules
-                .iter()
-                .map(|r| r.category)
-                .collect::<BTreeSet<_>>()
-                .len(),
-            10
+        assert_eq!(rules.iter().filter(|r| r.implemented).count(), 5);
+        assert!(
+            catalog()
+                .into_iter()
+                .chain(extensions())
+                .chain(imported_header_rules())
+                .all(|rule| !is_excluded_rule(rule.id))
         );
-        assert_eq!(rules.iter().filter(|r| r.implemented).count(), 8);
-        for (m, n) in [("A", 18), ("S", 6), ("E", 36)] {
-            assert_eq!(rules.iter().filter(|r| r.method == m).count(), n);
+        for (id, _) in EXCLUDED_OWASP_CATEGORIES {
+            assert!(is_excluded_rule(id));
+            assert!(is_excluded_rule(&format!("{id}:2025")));
+            assert!(is_excluded_rule(&format!("{id}-01")));
         }
+        assert!(is_excluded_rule("X03-01"));
+        assert!(!is_excluded_rule("A030-custom"));
+    }
+
+    #[test]
+    fn excluded_historical_finding_is_never_verified_fixed() {
+        let observations = [Outcome::Finding, Outcome::Passed].map(|outcome| {
+            [Observation {
+                rule: "A08-04".into(),
+                item: "archived-script".into(),
+                outcome,
+                observed: "Archived observation".into(),
+            }]
+        });
+        let rounds = observations.each_ref().map(|observations| Round {
+            project: "p",
+            target: "t",
+            policy: "historical",
+            version: "1",
+            observations,
+        });
+        assert_eq!(compare(&rounds)[0].status, ChangeStatus::OutOfScope);
     }
 
     #[test]

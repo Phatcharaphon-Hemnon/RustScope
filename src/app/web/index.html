@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RustScope</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<aside id="sidebar" hidden>
+  <a class="brand" href="#dashboard"><span aria-hidden="true">◇</span> RustScope</a>
+  <nav aria-label="Workspace">
+    <a href="#dashboard">Dashboard</a>
+    <a href="#projects">Projects</a>
+    <a href="#reports">Reports</a>
+    <a href="#analysis">AI Analysis</a>
+    <a href="#providers">LLM Settings</a>
+    <a href="#account">Account Settings</a>
+  </nav>
+  <label class="theme">Appearance <select id="theme"><option value="system">System</option><option value="dark">Dark</option><option value="light">Light</option></select></label>
+</aside>
+<main id="content" tabindex="-1">
+  <p id="status" role="status" aria-live="polite" hidden></p>
+  <div id="view"></div>
+</main>
+<template id="login">
+  <section class="panel login">
+    <div class="brand"><span aria-hidden="true">◇</span> RustScope</div>
+    <h1>Sign in</h1>
+    <p>Use your existing RustScope account and password or token.</p>
+    <form>
+      <label>Account <input name="user" autocomplete="username" required maxlength="80"></label>
+      <label>Password or account token <input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="primary">Sign in</button>
+    </form>
+  </section>
+</template>
+</body>
+</html>

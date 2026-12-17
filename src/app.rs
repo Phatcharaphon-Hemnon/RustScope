@@ -1,8 +1,15 @@
 mod cli;
+mod jobs;
+mod services;
+mod web;
 
 use crate::auth;
 use anyhow::Context;
 use std::{fs, path::PathBuf};
+
+pub fn startup(args: &[String]) -> bool {
+    cli::startup(args)
+}
 
 pub async fn run() -> anyhow::Result<()> {
     cli::run().await
