@@ -1,5 +1,0 @@
-<nav class="method-switch" aria-label="Header Review input">
-  <a href="/p/{{ project.id }}/evidence"{% if input_mode == "browser" %} aria-current="page"{% endif %}>Browser Capture</a>
-  <a href="/p/{{ project.id }}/evidence?mode=paste"{% if input_mode == "paste" %} aria-current="page"{% endif %}>Paste Headers</a>
-  <a href="/p/{{ project.id }}/evidence?mode=har"{% if input_mode == "har" %} aria-current="page"{% endif %}>Import HAR</a>
-</nav>

@@ -1,14 +1,12 @@
 mod app;
 mod auth;
-pub(crate) mod dependencies;
 pub mod domain;
-#[cfg(test)]
-mod evaluation;
 mod legacy_evidence;
+mod llm;
 pub mod model;
-pub(crate) mod scope;
+mod report;
 mod storage;
-mod ui;
-pub(crate) mod web;
+#[cfg(test)]
+mod test_http;
 
 pub use app::run;

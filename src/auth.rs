@@ -1,13 +1,11 @@
-use axum::http::HeaderMap;
 use ring::pbkdf2;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::num::NonZeroU32;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
-use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
@@ -20,6 +18,49 @@ pub fn now() -> i64 {
 
 pub fn token() -> String {
     Uuid::new_v4().simple().to_string()
+}
+
+pub fn account_name(value: &str) -> bool {
+    if !label(value) || value.starts_with('.') {
+        return false;
+    }
+    if cfg!(windows) {
+        let stem = value
+            .split('.')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_uppercase();
+        let numbered_device = stem
+            .strip_prefix("COM")
+            .or_else(|| stem.strip_prefix("LPT"))
+            .is_some_and(|suffix| {
+                matches!(
+                    suffix,
+                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
+            });
+        return !value.ends_with('.')
+            && !matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+            && !numbered_device;
+    }
+    true
+}
+
+pub fn account_exists(dir: &Path, user: &str) -> bool {
+    if !account_name(user) {
+        return false;
+    }
+    let account = dir.join("accounts").join(user);
+    #[cfg(windows)]
+    {
+        let Ok(canonical) = fs::canonicalize(&account) else {
+            return false;
+        };
+        if canonical.file_name() != Some(std::ffi::OsStr::new(user)) {
+            return false;
+        }
+    }
+    account.is_file()
 }
 
 pub fn label(value: &str) -> bool {
@@ -35,17 +76,15 @@ fn digest(value: &str) -> String {
 }
 
 pub fn state_dir(path: &Path) -> std::io::Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(path)
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.create(path)
 }
 
 pub fn add_account(dir: &Path, user: &str) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        label(user) && !user.starts_with('.'),
-        "invalid account name"
-    );
+    anyhow::ensure!(account_name(user), "invalid account name");
     let key = token();
     save_account(dir, user, &digest(&key))?;
     println!("{key}");
@@ -57,10 +96,12 @@ const PASSWORD_ROUNDS: NonZeroU32 = match NonZeroU32::new(600_000) {
     None => panic!("password iteration count must be nonzero"),
 };
 
-pub fn valid_registration(user: &str, password: &str) -> bool {
-    label(user) && !user.starts_with('.') && password.len() <= 256 && password.chars().count() >= 12
+#[cfg(test)]
+fn valid_registration(user: &str, password: &str) -> bool {
+    account_name(user) && password.len() <= 256 && password.chars().count() >= 12
 }
 
+#[cfg(test)]
 pub fn register(dir: &Path, user: &str, password: &str) -> std::io::Result<()> {
     if !valid_registration(user, password) {
         return Err(std::io::ErrorKind::InvalidInput.into());
@@ -85,16 +126,17 @@ fn save_account(dir: &Path, user: &str, hash: &str) -> std::io::Result<()> {
     let accounts = dir.join("accounts");
     state_dir(&accounts)?;
     let pending = accounts.join(format!(".{}", token()));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&pending)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(&pending)?;
     // Publish the completed credential without overwriting an existing account.
-    let result = file
+    let written = file
         .write_all(hash.as_bytes())
-        .and_then(|()| file.sync_all())
-        .and_then(|()| fs::hard_link(&pending, accounts.join(user)));
+        .and_then(|()| file.sync_all());
+    drop(file);
+    let result = written.and_then(|()| fs::hard_link(&pending, accounts.join(user)));
     let _ = fs::remove_file(pending);
     result
 }
@@ -119,63 +161,29 @@ fn verified_password(saved: &str, password: &str) -> bool {
         .is_ok()
 }
 
-#[derive(Clone)]
-pub struct Session {
-    pub user: String,
-    pub csrf: String,
-    pub(crate) expires: i64,
+pub fn authenticate(dir: &Path, user: &str, password: &str) -> bool {
+    password.len() <= 256
+        && account_exists(dir, user)
+        && fs::read_to_string(dir.join("accounts").join(user))
+            .is_ok_and(|saved| verified_password(&saved, password))
 }
 
-#[derive(Default)]
-pub struct Sessions(Mutex<HashMap<String, Session>>);
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl Sessions {
-    pub fn login(&self, dir: &Path, user: &str, password: &str) -> Option<String> {
-        if !label(user) || user.starts_with('.') || password.len() > 256 {
-            return None;
-        }
-        let saved = fs::read_to_string(dir.join("accounts").join(user)).ok()?;
-        if !verified_password(&saved, password) {
-            return None;
-        }
-        self.start(user)
-    }
-
-    pub fn start(&self, user: &str) -> Option<String> {
-        let key = token();
-        let mut sessions = self.0.lock().ok()?;
-        sessions.retain(|_, s| s.expires > now());
-        sessions.insert(
-            digest(&key),
-            Session {
-                user: user.into(),
-                csrf: token(),
-                expires: now() + 3600,
-            },
-        );
-        Some(key)
-    }
-
-    fn cookie(headers: &HeaderMap) -> Option<&str> {
-        headers
-            .get("cookie")?
-            .to_str()
-            .ok()?
-            .split(';')
-            .find_map(|v| v.trim().strip_prefix("rustscope="))
-    }
-
-    pub fn end(&self, headers: &HeaderMap) -> Option<Session> {
-        self.0.lock().ok()?.remove(&digest(Self::cookie(headers)?))
-    }
-
-    pub fn get(&self, headers: &HeaderMap) -> Option<Session> {
-        let cookie = Self::cookie(headers)?;
-        self.0
-            .lock()
-            .ok()?
-            .get(&digest(cookie))
-            .filter(|s| s.expires > now())
-            .cloned()
+    #[test]
+    fn legacy_password_accounts_still_authenticate() -> std::io::Result<()> {
+        let dir = std::env::temp_dir().join(token());
+        state_dir(&dir)?;
+        register(&dir, "legacy-account", "legacy fixture password")?;
+        assert!(authenticate(
+            &dir,
+            "legacy-account",
+            "legacy fixture password"
+        ));
+        assert!(!authenticate(&dir, "legacy-account", "wrong password"));
+        fs::remove_dir_all(dir)?;
+        Ok(())
     }
 }
