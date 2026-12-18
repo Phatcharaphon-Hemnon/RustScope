@@ -21,7 +21,76 @@ RustScope reviews recorded evidence. It does not probe targets, reproduce findin
 
 ## Install
 
-Use a stable Rust toolchain with a C toolchain. On Windows, use the Rust MSVC target and the MSVC C toolchain. From the RustScope source directory, run this once in a Linux shell or Windows CMD.
+Look for an installer and binary for your platform on the [GitHub Releases page](https://github.com/Phatcharaphon-Hemnon/RustScope/releases). Release binaries need neither Cargo nor Docker. If a release lacks your platform's assets, use the source installation below.
+
+### Linux
+
+Download `install.sh` from a release, then run it from the download directory.
+
+```sh
+sh install.sh --add-path
+```
+
+Open a new terminal and run `rustscope --version` and `rustscope --help`. The default destination is `$HOME/.local/bin/rustscope`. Use `--no-path` to skip startup-file changes, `--version TAG` to choose a specific published release, or `sudo sh install.sh --system` to install into `/usr/local/bin`. Install `curl`, CA certificates, and `sha256sum` through your package manager if needed, or opt in to dependency installation with `--install-deps`.
+
+### Windows
+
+Download `install.ps1` and `install.cmd` from the same release and keep them together. From their directory in Command Prompt, run the following.
+
+```cmd
+install.cmd
+```
+
+In PowerShell, run `.\install.ps1`. Both entry points accept `-Version TAG` to select a specific published release and `-NoPath` to skip changing the user PATH.
+
+The installer writes to `%LOCALAPPDATA%\RustScope\bin\rustscope.exe`. Open a new terminal from the Start menu and run `rustscope --version` and `rustscope --help`. The installer uses a per-user directory and does not require administrator rights.
+
+### Manual install with SHA-256 verification
+
+Download the binary and its matching `.sha256` file from the same release. Keep the original filenames until verification finishes.
+
+| Platform | Asset |
+|---|---|
+| Linux x86_64 | `rustscope-linux-x86_64` |
+| Linux ARM64 | `rustscope-linux-arm64` |
+| Windows x64 | `rustscope-windows-x64.exe` |
+| Windows ARM64 | `rustscope-windows-arm64.exe` |
+
+The Linux assets are statically linked with musl for use on common Linux distributions, including Alpine. On Linux, change the asset name for ARM64 if needed.
+
+```sh
+asset=rustscope-linux-x86_64
+sha256sum --check "$asset.sha256" &&
+  mkdir -p "$HOME/.local/bin" &&
+  install -m 755 "$asset" "$HOME/.local/bin/rustscope" &&
+  "$HOME/.local/bin/rustscope" --version
+```
+
+On Windows, open PowerShell from the download directory and change the asset name for ARM64 if needed.
+
+```powershell
+$asset = 'rustscope-windows-x64.exe'
+$expected, $name = (Get-Content -LiteralPath "$asset.sha256" -TotalCount 1) -split '\s+', 2
+if ($name -cne $asset -or (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash -ine $expected) {
+    throw 'RustScope checksum verification failed.'
+}
+$bin = Join-Path $env:LOCALAPPDATA 'RustScope\bin'
+New-Item -ItemType Directory -Force -Path $bin | Out-Null
+Copy-Item -LiteralPath $asset -Destination (Join-Path $bin 'rustscope.exe') -Force
+& (Join-Path $bin 'rustscope.exe') --version
+```
+
+For a manual install, add the binary directory to your user PATH and reopen the terminal if you want to invoke it by name. Stop the install if verification fails.
+
+### Upgrade or uninstall
+
+Close RustScope, including any web server, and rerun the installer to upgrade. The default installer settings use the latest published release. Supply a version explicitly to pin the install. Back up the state directory and encryption key before upgrading an existing database.
+
+On Linux, keep `uninstall.sh` and `install.sh` together, then run `sh uninstall.sh` or `sudo sh uninstall.sh --system` for a system install. On Windows, keep the Windows install and uninstall scripts together, then run `uninstall.cmd` in Command Prompt or `.\uninstall.ps1` in PowerShell. Uninstall keeps your application data. A manually installed copy can be removed by deleting only its executable.
+
+### Install from source with Cargo
+
+Use a stable Rust toolchain and a C toolchain. On Windows, use the Rust MSVC target and the MSVC C toolchain. From the RustScope source directory, run the following in a Linux shell or Windows CMD.
 
 ```text
 cargo install --path . --locked
@@ -30,6 +99,8 @@ cargo install --path . --locked
 If the command is missing after installation, add Cargo's bin directory to your user PATH and open a new terminal. The default directory is `$HOME/.cargo/bin` on Linux and `%USERPROFILE%\.cargo\bin` on Windows.
 
 To build a release binary from source without installing it, run `cargo build --release --locked` from the same directory. Cargo writes the executable to `target/release`.
+
+Use `cargo uninstall rustscope` to remove a Cargo-installed copy.
 
 ## Create a project
 
@@ -205,6 +276,9 @@ Open **Account Settings → Performance metrics** for this server session's job 
 
 ## Troubleshooting
 
+- If `rustscope` is missing or reports the wrong version, check the executable with `command -v rustscope` on Linux, `where rustscope` in CMD, or `Get-Command rustscope` in PowerShell. Open a new terminal after changing PATH, or run the executable by its full path. An older Cargo or system install may appear first in PATH.
+- If a binary download returns 404, check that the selected release lists the named asset and its checksum. If verification fails, discard the files and download both again from one release.
+- If PowerShell blocks direct execution of `install.ps1`, use `install.cmd` from the same release with both files in one directory. If Windows cannot replace an executable, stop running RustScope processes and try again.
 - For rejected credentials, confirm the key, model access, and API base URL in provider setup.
 - For timeouts or rate limits, check the provider status and quota, adjust the timeout if needed, and retry when the service is available.
 - For invalid guidance, choose a model that follows structured JSON instructions or raise the output token limit. The saved result remains available.
@@ -222,8 +296,9 @@ cargo build --release
 cargo build
 python3 tests/cli.py
 python3 tests/web.py
+bash tests/install-linux.sh target/release/rustscope
 ```
 
-The Linux integration tests use temporary SQLite state and a loopback provider mock. The CLI suite uses a pseudoterminal, and the Web Application suite exercises the localhost HTTP server.
+The Linux integration tests use temporary SQLite state and a loopback provider mock. The CLI suite uses a pseudoterminal, and the Web Application suite exercises the localhost HTTP server. Installer tests use local mock release downloads and verify that upgrades and uninstalls preserve existing state. The [native release workflow](.github/workflows/release.yml) runs installer tests on the target architectures and publishes binaries and checksums for version tags.
 
 See the [performance measurements](docs/PERFORMANCE.md) for the paired benchmark and commands to reproduce it.

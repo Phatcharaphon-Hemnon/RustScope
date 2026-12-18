@@ -1,0 +1,125 @@
+name: Native binaries
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'migrations/**'
+      - 'Cargo.*'
+      - 'install.*'
+      - 'uninstall.*'
+      - 'tests/install-*'
+      - '.gitattributes'
+      - '.github/workflows/release.yml'
+  push:
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-musl
+            asset: rustscope-linux-x86_64
+          - runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-musl
+            asset: rustscope-linux-arm64
+          - runner: windows-2022
+            target: x86_64-pc-windows-msvc
+            asset: rustscope-windows-x64.exe
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            asset: rustscope-windows-arm64.exe
+    runs-on: ${{ matrix.runner }}
+    env:
+      TARGET: ${{ matrix.target }}
+      ASSET: ${{ matrix.asset }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build static Linux binary
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          rustup toolchain install stable --profile minimal --target "$TARGET"
+          # Use musl headers for C dependencies and let Rust select its static PIE linker.
+          export CC=musl-gcc
+          cargo +stable build --release --locked --target "$TARGET"
+          mkdir release
+          cp "target/$TARGET/release/rustscope" "release/$ASSET"
+          # A static executable must have no ELF interpreter.
+          elf_headers=$(readelf -W -l "release/$ASSET")
+          if grep -q 'INTERP' <<< "$elf_headers"; then
+            echo 'Expected a static Linux executable' >&2
+            exit 1
+          fi
+          (cd release && sha256sum "$ASSET" > "$ASSET.sha256")
+          bash tests/install-linux.sh "release/$ASSET"
+
+      - name: Build Windows binary with the static C runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          rustup toolchain install "stable-$env:TARGET" --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup run "stable-$env:TARGET" cargo build --release --locked --target $env:TARGET
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory release | Out-Null
+          $asset = "release/$env:ASSET"
+          Copy-Item "target/$env:TARGET/release/rustscope.exe" $asset
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $asset).Hash.ToLowerInvariant()
+          "$hash  $env:ASSET" | Set-Content -Encoding ascii "$asset.sha256"
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/install-windows.ps1 $asset
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: release/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    concurrency:
+      group: publish-${{ github.ref }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Publish binaries, checksums, and installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          for asset in rustscope-linux-x86_64 rustscope-linux-arm64 rustscope-windows-x64.exe rustscope-windows-arm64.exe; do
+            (cd release && sha256sum --check --strict "$asset.sha256")
+          done
+          cp install.sh uninstall.sh install.ps1 uninstall.ps1 install.cmd uninstall.cmd release/
+          if draft=$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null); then
+            if [[ "$draft" != true ]]; then
+              echo "Release $TAG is already published. Refusing to replace public binaries." >&2
+              exit 1
+            fi
+            gh release upload "$TAG" release/* --clobber
+            gh release edit "$TAG" --draft=false
+          else
+            gh release create "$TAG" release/* --verify-tag --generate-notes
+          fi
