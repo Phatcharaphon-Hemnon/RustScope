@@ -21,10 +21,17 @@ use std::{
     path::PathBuf,
 };
 
-const HELP: &str = "RustScope — security report interpretation
+const HELP: &str = "RustScope — evaluate local evidence and review security reports
 
 Usage:
   rustscope [-h | --help | -V | --version]
+  rustscope check --bundle FILE [--format json] [--mode standard|hardcore]
+                  [--local-model MODEL] [--fail-on fail|incomplete]
+                  [--min-severity LEVEL] [--junit FILE]
+  rustscope diff BEFORE AFTER [--format json]
+  rustscope next RESULT [--id CHECK_ID] [--format json]
+  rustscope bundle --manifest FILE [--evidence FILE]... [--output FILE]
+  rustscope viz [RESULT] [--baseline FILE] [--port PORT] [--no-open]
   rustscope account USER
   rustscope ls
   rustscope new PROJECT
@@ -69,6 +76,20 @@ pub(super) async fn run() -> Result<()> {
         return Ok(());
     }
     let args: Vec<_> = args.iter().map(String::as_str).collect();
+    if let [
+        command @ ("check" | "diff" | "next" | "bundle" | "viz"),
+        options @ ..,
+    ] = args.as_slice()
+    {
+        match super::evidence_cli::run(command, options).await {
+            Ok(0) => return Ok(()),
+            Ok(code) => std::process::exit(code),
+            Err(error) => {
+                eprintln!("rustscope {command}: {}", clean(&format!("{error:#}")));
+                std::process::exit(2);
+            }
+        }
+    }
     match args.as_slice() {
         ["account", _]
         | ["ls"]
@@ -285,7 +306,7 @@ impl Terminal {
     }
 }
 
-fn clean(value: &str) -> String {
+pub(super) fn clean(value: &str) -> String {
     value
         .chars()
         .map(|c| {

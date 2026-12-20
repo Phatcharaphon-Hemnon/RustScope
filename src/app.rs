@@ -1,6 +1,9 @@
 mod cli;
+mod evidence_cli;
 mod jobs;
+mod review;
 mod services;
+mod viz;
 mod web;
 
 use crate::auth;

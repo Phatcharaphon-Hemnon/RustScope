@@ -1,6 +1,47 @@
 # RustScope
 
-RustScope interprets existing security reports through a native CLI or an optional localhost Web Application. It stores imported findings and evidence locally and uses a configured LLM to explain risks and suggest defensive remediation. Only the explicit `webapp` command starts an HTTP listener. RustScope does not run scans or connect to assessment targets.
+RustScope runs six offline checks against JSON artifacts exported by your application or CI tests. It also imports existing security reports. The evaluator reads files locally. Only `viz` and `webapp` start a localhost listener.
+
+## Check two example builds
+
+Build from this checkout with `cargo build --locked`. Run the following from the repository root. Use a UTF-8 terminal such as PowerShell 7 or Bash.
+
+```sh
+cargo run --locked -- check --bundle examples/release-41.json --format json > before.json
+cargo run --locked -- check --bundle examples/release-42.json --format json > after.json
+cargo run --locked -- diff before.json after.json
+cargo run --locked -- next after.json
+cargo run --locked -- viz after.json --baseline before.json
+```
+
+The twelve example hosts share two HSTS settings. Build 42 fixes ten hosts, leaves the accounts override below policy, and lacks a fresh receipts capture. Five other controls pass. The queue identifies the setting to edit and the capture to refresh. Use `viz --no-open` for the local URL alone. Reviews live in the browser's local storage for that origin. Use a fixed `--port` to revisit them in the same browser profile.
+
+### Supply your own evidence
+
+Use [release 42](examples/release-42.json) as the input template. A version 1 bundle has a project, environment, revision, build ID, controls, and observations. Declare each expected control even when its capture is missing. Link observations by `rule_id` and `resource`, using a unique `ref`, matching revision and build ID, and a `complete` flag. For repeated captures of one resource include integer `captured_at` timestamps with a unique latest observation. An optional revision-matched `setting` identifies a shared fix. Supply sanitized metadata and stable resource aliases.
+
+| Rule | Input from the application | RustScope checks |
+| --- | --- | --- |
+| A01-01 | Route, role, configured permission and CI result | Both permissions agree with the access policy |
+| A02-02 | Captured HTTPS response headers | HSTS max-age meets the configured minimum |
+| A04-04 | Exported TLS minimum and certificate validation result | Version and certificate satisfy policy |
+| A05-01 | SQLx call-site metadata and CI assertion | Both report parameter binding for the named call site |
+| A07-07 | Redacted session cookie attributes and configured lifetime | Flags, SameSite and both lifetimes match policy |
+| A09-01 | Completed CI sign-in and complete audit window | The correlated event has a timestamp in the window and the expected outcome |
+
+The application supplies these observations. For example, A05 relies on exported SQLx metadata and the CI assertion. RustScope performs no source parsing or live target requests. Each verdict covers its declared control only.
+
+For separate files, put the control list and build identity in the manifest and pass one or more observation arrays with `--evidence`.
+
+```sh
+rustscope bundle --manifest manifest.json --evidence responses.json --evidence audit.json --output build.json
+rustscope check --bundle build.json --format json --fail-on incomplete --junit checks.xml
+rustscope check --bundle build.json --mode hardcore --local-model MODEL --format json
+```
+
+HARDCORE adds consistency checks for stale and missing captures and conflicting HSTS configuration. Optional `--local-model` requests advisory review from Ollama at `http://127.0.0.1:11434`. Override `RUSTSCOPE_OLLAMA_URL` with a numeric loopback URL. Replace MODEL with an installed model ID. The model receives indexed rule summaries and remediation text. Invalid or unavailable advice sets `review.status` to `unavailable`. The Rust verdicts and CI exit status stand independently.
+
+See [AGENTS.md](AGENTS.md) for automation and exit codes.
 
 ## Assessment scope
 
@@ -296,6 +337,7 @@ cargo build --release
 cargo build
 python3 tests/cli.py
 python3 tests/web.py
+python3 tests/evidence.py
 bash tests/install-linux.sh target/release/rustscope
 ```
 
