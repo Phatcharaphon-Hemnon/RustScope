@@ -1,4 +1,4 @@
-use super::cli::clean;
+use super::{cli::clean, export, report_history as history, workbench};
 use crate::evidence;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -7,9 +7,10 @@ use std::{
     io::{self, Write},
 };
 
-const CHECK_HELP: &str = "Usage: rustscope check --bundle FILE [--format text|json]
+const CHECK_HELP: &str = "Usage: rustscope check HTTPS_URL [--bundle FILE] [--format text|json]
+       rustscope check --bundle FILE [--format text|json]
        [--mode standard|hardcore] [--local-model MODEL]
-       [--fail-on fail|incomplete] [--min-severity LEVEL] [--junit FILE]
+       [--fail-on fail|incomplete] [--min-severity LEVEL] [--junit FILE] [--save] [--use-policy]
 
 Use --local-model with hardcore mode for advisory review.
 LEVEL is informational, low, medium, high, or critical. A minimum severity alone enables the fail gate.
@@ -21,7 +22,8 @@ const BUNDLE_HELP: &str =
 
 Evidence files contain an observation array or an object with an observations array.
 The generated bundle goes to stdout when --output is omitted.";
-const VIZ_HELP: &str = "Usage: rustscope viz [RESULT] [--baseline FILE] [--port PORT] [--no-open]";
+const VIZ_HELP: &str = "Usage: rustscope viz [RESULT] [--baseline FILE] [--port PORT] [--no-open]
+Without RESULT, open the latest saved HTTPS check.";
 
 pub(super) async fn run(command: &str, args: &[&str]) -> Result<i32> {
     if matches!(args, ["--help" | "-h"]) {
@@ -33,18 +35,21 @@ pub(super) async fn run(command: &str, args: &[&str]) -> Result<i32> {
                 "next" => NEXT_HELP,
                 "bundle" => BUNDLE_HELP,
                 "viz" => VIZ_HELP,
-                _ => unreachable!("dispatched evidence command"),
+                _ => {
+                    workbench::print_help();
+                    return Ok(0);
+                }
             }
         );
         return Ok(0);
     }
     match command {
         "check" => check(args).await,
-        "diff" => diff(args).map(|()| 0),
-        "next" => next(args).map(|()| 0),
+        "diff" => diff(args).await.map(|()| 0),
+        "next" => next(args).await.map(|()| 0),
         "bundle" => bundle(args).map(|()| 0),
         "viz" => viz(args).await.map(|()| 0),
-        _ => unreachable!("dispatched evidence command"),
+        _ => local(command, args).await.map(|()| 0),
     }
 }
 
@@ -121,62 +126,6 @@ fn json_output(value: &Value, mut output: impl Write) -> Result<()> {
     Ok(())
 }
 
-fn severity(value: &str) -> Option<u8> {
-    match value {
-        "informational" | "info" => Some(0),
-        "low" => Some(1),
-        "medium" => Some(2),
-        "high" => Some(3),
-        "critical" => Some(4),
-        _ => None,
-    }
-}
-
-fn gate(result: &Value, fail_on: Option<&str>, minimum: Option<&str>) -> Result<Value> {
-    let fail_on = fail_on.or_else(|| minimum.map(|_| "fail"));
-    ensure!(
-        matches!(fail_on, None | Some("fail" | "incomplete")),
-        "Gate must be fail or incomplete"
-    );
-    let minimum_rank = minimum
-        .map(|level| severity(level).context("Invalid minimum severity. See --help."))
-        .transpose()?;
-    let checks = result["checks"].as_array().context("Missing checks")?;
-    let mut triggers = Vec::new();
-    let mut unknown_severity_ids = Vec::new();
-    let mut evaluated = 0;
-    for check in checks {
-        let verdict = check["verdict"].as_str().context("Missing check verdict")?;
-        if matches!(verdict, "pass" | "fail") {
-            evaluated += 1;
-        }
-        let rank = check["severity"]
-            .as_str()
-            .and_then(|value| severity(&value.to_ascii_lowercase()));
-        if rank.is_none() {
-            unknown_severity_ids.push(&check["id"]);
-        }
-        let reason = match (verdict, fail_on, minimum_rank, rank) {
-            ("insufficient_evidence", Some("incomplete"), ..) => "insufficient_evidence",
-            (_, _, Some(_), None) => "unknown_severity",
-            ("fail", Some(_), None, _) => "failed_check",
-            ("fail", Some(_), Some(minimum), Some(rank)) if rank >= minimum => "failed_check",
-            _ => continue,
-        };
-        triggers.push(json!({"check_id": check["id"], "reason": reason}));
-    }
-    if fail_on == Some("incomplete") && evaluated == 0 {
-        triggers.push(json!({"check_id": null, "reason": "zero_evaluated_controls"}));
-    }
-    Ok(json!({
-        "fail_on": fail_on,
-        "min_severity": minimum,
-        "triggered": !triggers.is_empty(),
-        "triggers": triggers,
-        "unknown_severity_ids": unknown_severity_ids,
-    }))
-}
-
 async fn check(args: &[&str]) -> Result<i32> {
     let options = Options::parse(
         args,
@@ -189,39 +138,42 @@ async fn check(args: &[&str]) -> Result<i32> {
             "--min-severity",
             "--junit",
         ],
-        &[],
-        0..=0,
+        &["--save", "--use-policy"],
+        0..=1,
     )?;
-    let path = options.get("--bundle").context("Missing --bundle FILE")?;
-    let as_json = options.json()?;
-    let hardcore = match options.get("--mode").unwrap_or("standard") {
-        "standard" => false,
-        "hardcore" => true,
-        _ => bail!("Mode must be standard or hardcore"),
-    };
-    let model = options.get("--local-model");
+    let path = options.get("--bundle");
+    let url = options.files.first().copied();
     ensure!(
-        hardcore || model.is_none(),
-        "--local-model requires --mode hardcore"
+        path.is_some() || url.is_some(),
+        "Missing HTTPS URL or --bundle FILE"
     );
+    let as_json = options.json()?;
     let junit_output = options.get("--junit");
     ensure!(
-        junit_output.is_none_or(|output| !same_path(path, output)),
+        !junit_output
+            .zip(path)
+            .is_some_and(|(out, input)| same_path(out, input)),
         "--junit must differ from the input bundle"
     );
-    let mut result = evidence::check(&read_json(path)?, hardcore)?;
-    let gate = gate(
-        &result,
-        options.get("--fail-on"),
-        options.get("--min-severity"),
-    )?;
-    let triggered = gate["triggered"] == true;
-    if let Some(model) = model {
-        super::review::advise(&mut result, model).await;
+    let mut input = if options.values.contains_key("--use-policy") {
+        workbench::policy(None).await?
+    } else {
+        json!({})
+    };
+    input["url"] = json!(url);
+    input["bundle"] = path.map(read_json).transpose()?.unwrap_or_default();
+    set_options(
+        &mut input,
+        &options,
+        &["mode", "local-model", "fail-on", "min-severity"],
+    );
+    let (result, id) = workbench::assess(&input, options.values.contains_key("--save")).await?;
+    let triggered = result["gate"]["triggered"] == true;
+    if let Some(id) = id {
+        eprintln!("Saved {id} · rustscope viz");
     }
-    result["gate"] = gate;
     if let Some(output) = junit_output {
-        write_file(output, junit(&result)?.as_bytes())?;
+        write_file(output, export::junit(&result)?.as_bytes())?;
     }
     if as_json {
         json_output(&result, io::stdout().lock())?;
@@ -266,7 +218,11 @@ fn print_check(result: &Value) -> Result<()> {
             out,
             "{} · {} · {} severity · {}",
             safe_field(&check["id"]),
-            safe_field(&check["verdict"]),
+            if check["verdict"] == "insufficient_evidence" {
+                "Not assessed".to_owned()
+            } else {
+                safe_field(&check["verdict"])
+            },
             safe_field(&check["severity"]),
             safe_field(&check["reason"])
         )?;
@@ -291,7 +247,7 @@ fn print_check(result: &Value) -> Result<()> {
     let total = &result["coverage"]["total"];
     writeln!(
         out,
-        "{} passed · {} failed · {} insufficient evidence",
+        "{} passed · {} failed · {} not assessed",
         total["pass"], total["fail"], total["insufficient_evidence"]
     )?;
     for id in result["gate"]["unknown_severity_ids"]
@@ -309,7 +265,7 @@ fn print_check(result: &Value) -> Result<()> {
             safe_field(&trigger["check_id"])
         )?;
     }
-    if result["mode"] == "hardcore" {
+    if result["mode"] == "hardcore" || result["review"].is_object() {
         print_review(&mut out, result)?;
     }
     out.flush()?;
@@ -365,57 +321,23 @@ fn same_path(left: &str, right: &str) -> bool {
             .is_some_and(|(left, right)| left == right)
 }
 
-fn xml(value: &Value) -> String {
-    safe_field(value)
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
-        .replace(['\u{fffe}', '\u{ffff}'], " ")
-}
-
-fn junit(result: &Value) -> Result<String> {
-    use std::fmt::Write;
-
-    let checks = result["checks"].as_array().context("Missing checks")?;
-    let counts = &result["coverage"]["total"];
-    let mut report = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuite name=\"RustScope\" tests=\"{}\" failures=\"{}\" skipped=\"{}\" errors=\"0\">\n",
-        checks.len(),
-        counts["fail"],
-        counts["insufficient_evidence"]
-    );
-    for check in checks {
-        write!(
-            report,
-            "  <testcase classname=\"{}\" name=\"{}\"",
-            xml(&check["rule_id"]),
-            xml(&check["id"])
-        )?;
-        match check["verdict"].as_str() {
-            Some("fail") => writeln!(
-                report,
-                "><failure message=\"{}\">{}</failure></testcase>",
-                xml(&check["reason"]),
-                xml(&check["fix"])
-            )?,
-            Some("insufficient_evidence") => writeln!(
-                report,
-                "><skipped message=\"{}\"/></testcase>",
-                xml(&check["reason"])
-            )?,
-            _ => writeln!(report, "/>")?,
-        }
+async fn read_report(path: &str) -> Result<Value> {
+    if matches!(path, "latest" | "previous")
+        || (path.len() == 65 && path.as_bytes()[32] == b'-' && !std::path::Path::new(path).exists())
+    {
+        workbench::resolve(path).await
+    } else {
+        read_json(path).map(workbench::unpack)
     }
-    report.push_str("</testsuite>\n");
-    Ok(report)
 }
 
-fn diff(args: &[&str]) -> Result<()> {
+async fn diff(args: &[&str]) -> Result<()> {
     let options = Options::parse(args, &["--format"], &[], 2..=2)?;
     let as_json = options.json()?;
-    let result = evidence::diff(&read_json(options.files[0])?, &read_json(options.files[1])?)?;
+    let result = evidence::diff(
+        &read_report(options.files[0]).await?,
+        &read_report(options.files[1]).await?,
+    )?;
     if as_json {
         return json_output(&result, io::stdout().lock());
     }
@@ -441,10 +363,10 @@ fn diff(args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-fn next(args: &[&str]) -> Result<()> {
+async fn next(args: &[&str]) -> Result<()> {
     let options = Options::parse(args, &["--format", "--id"], &[], 1..=1)?;
     let as_json = options.json()?;
-    let mut actions = evidence::next(&read_json(options.files[0])?)?;
+    let mut actions = evidence::next(&read_report(options.files[0]).await?)?;
     let entries = actions.as_array_mut().context("Missing actions")?;
     if let Some(id) = options.get("--id") {
         entries.retain(|action| {
@@ -485,29 +407,17 @@ fn bundle(args: &[&str]) -> Result<()> {
     let path = options
         .get("--manifest")
         .context("Missing --manifest FILE")?;
-    let mut manifest = read_json(path)?;
-    let observations = manifest
-        .as_object_mut()
-        .context("Manifest must be a JSON object")?
-        .entry("observations")
-        .or_insert_with(|| json!([]))
-        .as_array_mut()
-        .context("Manifest observations must be an array")?;
     let sources = options
         .values
         .get("--evidence")
         .map_or(&[][..], Vec::as_slice);
-    for source in sources {
-        let mut file = read_json(source)?;
-        if file.is_object() {
-            file = file["observations"].take();
-        }
-        observations.append(
-            file.as_array_mut()
-                .with_context(|| format!("Missing observations array in {}", clean(source)))?,
-        );
-    }
-    evidence::check(&manifest, false)?;
+    let manifest = workbench::assemble(
+        read_json(path)?,
+        sources
+            .iter()
+            .map(|file| read_json(file))
+            .collect::<Result<Vec<_>>>()?,
+    )?;
     if let Some(output) = options.get("--output") {
         ensure!(
             !same_path(path, output) && !sources.iter().any(|source| same_path(source, output)),
@@ -535,7 +445,7 @@ async fn viz(args: &[&str]) -> Result<()> {
     );
     let port = options
         .get("--port")
-        .unwrap_or("0")
+        .unwrap_or("3101")
         .parse()
         .context("Invalid port")?;
     super::viz::serve(
@@ -545,4 +455,200 @@ async fn viz(args: &[&str]) -> Result<()> {
         !options.values.contains_key("--no-open"),
     )
     .await
+}
+fn set_options(input: &mut Value, options: &Options<'_>, keys: &[&str]) {
+    for key in keys {
+        if let Some(value) = options.get(&format!("--{key}")) {
+            input[key.replace('-', "_")] = json!(value);
+        }
+    }
+}
+
+async fn local(command: &str, args: &[&str]) -> Result<()> {
+    let stdout = || io::stdout().lock();
+    let filters = [
+        "search", "verdict", "severity", "change", "decision", "rule", "status",
+    ];
+    match command {
+        "history" => {
+            let opts = Options::parse(args, &["--format", "--offset", "--search"], &[], 0..=0)?;
+            let offset = opts.get("--offset").unwrap_or("0").parse()?;
+            let data = if let Some(term) = opts.get("--search") {
+                history::search(term, offset).await?
+            } else {
+                history::view(None, offset).await?
+            };
+            if opts.json()? {
+                return json_output(
+                    &json!({"history":data["history"],"total":data["total"],"error":data["error"]}),
+                    stdout(),
+                );
+            }
+            if let Some(error) = data["error"].as_str() {
+                eprintln!("{}", clean(error));
+            }
+            for entry in data["history"].as_array().into_iter().flatten() {
+                println!(
+                    "{}  {} · {} · {}",
+                    safe_field(&entry["id"]),
+                    safe_field(&entry["project"]),
+                    safe_field(&entry["environment"]),
+                    safe_field(&entry["build_id"])
+                );
+            }
+        }
+        "policy" => {
+            let opts = Options::parse(
+                args,
+                &[
+                    "--format",
+                    "--mode",
+                    "--fail-on",
+                    "--min-severity",
+                    "--local-model",
+                    "--export-format",
+                ],
+                &["--reset"],
+                0..=0,
+            )?;
+            let mut settings = if opts.values.contains_key("--reset") {
+                json!({})
+            } else {
+                workbench::policy(None).await?
+            };
+            set_options(
+                &mut settings,
+                &opts,
+                &["mode", "fail-on", "min-severity", "local-model"],
+            );
+            if let Some(fmt) = opts.get("--export-format") {
+                settings["format"] = json!(fmt);
+            }
+            opts.json()?;
+            if opts.values.keys().any(|key| *key != "--format") {
+                settings = workbench::policy(Some(&settings)).await?;
+            }
+            json_output(&settings, stdout())?;
+        }
+        "save" => {
+            let opts = Options::parse(args, &["--format"], &[], 1..=1)?;
+            let as_json = opts.json()?;
+            let data =
+                workbench::action(json!({"action":"save","result":read_json(opts.files[0])?}))
+                    .await?;
+            if as_json {
+                json_output(&data, stdout())?;
+            } else {
+                println!("Saved {}", safe_field(&data["id"]));
+            }
+        }
+        "review" => {
+            let opts = Options::parse(
+                args,
+                &[
+                    "--run",
+                    "--decision",
+                    "--rationale",
+                    "--author",
+                    "--review-date",
+                    "--format",
+                ],
+                &[],
+                1..=usize::MAX,
+            )?;
+            let as_json = opts.json()?;
+            let view = history::view(opts.get("--run"), 0).await?;
+            let mut input = json!({"action":"review","id":view["id"],"check_ids":opts.files});
+            set_options(
+                &mut input,
+                &opts,
+                &["decision", "rationale", "author", "review-date"],
+            );
+            let updated = workbench::action(input).await?;
+            if as_json {
+                json_output(&updated["reviews"], stdout())?;
+            } else {
+                println!("Recorded {} decision(s)", opts.files.len());
+            }
+        }
+        "advise" | "report" => {
+            let opts = Options::parse(
+                args,
+                if command == "advise" {
+                    &["--format", "--local-model"]
+                } else {
+                    &["--format"]
+                },
+                &[],
+                0..=1,
+            )?;
+            let as_json = opts.json()?;
+            let id = opts.files.first().copied().unwrap_or("latest");
+            let result = if command == "advise" {
+                workbench::action(
+                    json!({"action":"advise","id":id,"local_model":opts.get("--local-model")}),
+                )
+                .await?["result"]
+                    .take()
+            } else {
+                workbench::resolve(id).await?
+            };
+            if as_json {
+                json_output(&result, stdout())?;
+            } else {
+                print_check(&result)?;
+            }
+        }
+        "export" | "findings" => {
+            let mut flags = vec![
+                "--format",
+                "--search",
+                "--verdict",
+                "--severity",
+                "--change",
+                "--decision",
+                "--rule",
+                "--status",
+            ];
+            if command == "export" {
+                flags.push("--output");
+            }
+            flags.push("--baseline");
+            let opts = Options::parse(args, &flags, &[], 0..=1)?;
+            let view =
+                workbench::selected_view(opts.files.first().copied(), 0, opts.get("--baseline"))
+                    .await?;
+            let mut selection = json!({"filters":{}});
+            set_options(&mut selection["filters"], &opts, &filters);
+            let rows = export::select(&view, &selection)?;
+            if command == "export" {
+                let defaults = workbench::policy(None).await?;
+                let fmt = opts
+                    .get("--format")
+                    .or_else(|| workbench::field(&defaults, "format"))
+                    .unwrap_or("json");
+                let text = export::render(&view, rows, fmt)?;
+                if let Some(path) = opts.get("--output") {
+                    write_file(path, text.as_bytes())?;
+                } else {
+                    stdout().write_all(text.as_bytes())?;
+                }
+            } else if opts.json()? {
+                json_output(&Value::Array(rows), stdout())?;
+            } else {
+                for row in rows {
+                    println!(
+                        "{} · {} · {} · {} · {}",
+                        safe_field(&row["id"]),
+                        safe_field(&row["verdict"]),
+                        safe_field(&row["status"]),
+                        safe_field(&row["decision"]),
+                        safe_field(&row["reason"])
+                    );
+                }
+            }
+        }
+        _ => bail!("Unknown command"),
+    }
+    Ok(())
 }

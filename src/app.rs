@@ -1,10 +1,14 @@
 mod cli;
 mod evidence_cli;
+mod export;
 mod jobs;
+mod report_history;
 mod review;
 mod services;
+mod url_check;
 mod viz;
 mod web;
+mod workbench;
 
 use crate::auth;
 use anyhow::Context;
@@ -37,7 +41,15 @@ fn lock_state(dir: &std::path::Path) -> anyhow::Result<fs::File> {
         .truncate(false)
         .write(true)
         .open(dir.join("server.lock"))?;
-    lock.try_lock()
-        .context("RustScope state is locked. Stop the other instance and retry.")?;
+    let started = std::time::Instant::now();
+    loop {
+        match lock.try_lock() {
+            Ok(()) => break,
+            Err(std::fs::TryLockError::WouldBlock) if started.elapsed().as_secs() < 5 => {
+                std::thread::sleep(std::time::Duration::from_millis(25))
+            }
+            Err(error) => return Err(error).context("RustScope state initialization is locked"),
+        }
+    }
     Ok(lock)
 }

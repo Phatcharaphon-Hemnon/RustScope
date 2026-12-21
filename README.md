@@ -1,6 +1,35 @@
 # RustScope
 
-RustScope runs six offline checks against JSON artifacts exported by your application or CI tests. It also imports existing security reports. The evaluator reads files locally. Only `viz` and `webapp` start a localhost listener.
+RustScope reviews one HTTPS response, checks application evidence offline, and imports existing security reports. Rust determines the verdicts. Local model review is optional.
+
+## Check a URL and review the latest report
+
+```sh
+cargo run --locked -- check https://example.org/
+cargo run --locked -- viz
+```
+
+Use an HTTPS URL you control. RustScope makes one GET with a 15-second timeout, without redirects, retries, crawling, or active probes. It checks certificate validation (A04), a one-year HSTS minimum (A02), and Secure on cookies set by this response (A07). It also records five other header presence indicators and counts HttpOnly and explicit SameSite attributes. No visible cookies means **Not assessed**. A rejected certificate fails A04 and leaves response checks unassessed. A01, A05 and A09 require application evidence.
+
+The report retains the origin, a hashed endpoint identifier, status, time and reduced observations. Avoid secrets in URLs. Bodies, literal paths, queries, cookie names and values are omitted. With `--bundle`, use sanitized application metadata from the same deployment. RustScope cannot independently establish which build a public server runs.
+
+URL checks save runs automatically. Bundle-only CLI checks save when you add `--save`. The workbench saves its checks to the same local `workbench.sqlite` ledger and writes compatibility JSON under `url-reports`. Set `RUSTSCOPE_STATE` to select a different state directory. Run history displays 50 entries per page. The workbench compares a saved run with the preceding run for the same project, environment, and endpoint. A transport failure records an error and leaves earlier results available.
+
+Use `viz --no-open` to print the loopback address, or `--port 0` to let the OS choose an available port. The default port is 3101. The visible workbench checks for changes every five seconds when you are away from editors and the Projects tab. Saving or reviewing a run from either interface updates the same ledger.
+
+Both interfaces can search history and findings, record review decisions, compare runs, and export the same filtered selection as JSON, CSV, Markdown, HTML, or JUnit. Use `rustscope history` for local runs and `rustscope history PROJECT` for authenticated project reports. Use `latest`, `previous`, or a saved run ID with `report`, `diff`, and `next`. Use `policy` to manage shared defaults and `check --use-policy` to apply them on the CLI. Run `rustscope --help` for filters and review options.
+
+## Run the two-build CI demo
+
+From the repository root with Python 3 and OpenSSL on PATH, run the [same demo as CI](.github/workflows/evidence-demo.yml).
+
+```sh
+cargo build --locked --bin rustscope --example demo-app
+python examples/demo-app/run.py
+cargo run --locked -- viz target/evidence-demo/after.json --baseline target/evidence-demo/before.json
+```
+
+The [demo app](examples/demo-app/main.rs) exercises authorization, a bound SQLite lookup and an audit event. The runner combines the generated bundle with one local HTTPS response per build using `check URL --bundle FILE`. A temporary CA applies only to loopback fixtures. Build 42 fixes HSTS, still sets a cookie without Secure and supplies stale audit evidence. The runner verifies all three outcomes and saves JSON and JUnit under `target/evidence-demo`. To browse its isolated history in PowerShell, set `$env:RUSTSCOPE_STATE = "$PWD/target/evidence-demo/state"` and run `cargo run --locked -- viz`.
 
 ## Check two example builds
 
@@ -14,7 +43,7 @@ cargo run --locked -- next after.json
 cargo run --locked -- viz after.json --baseline before.json
 ```
 
-The twelve example hosts share two HSTS settings. Build 42 fixes ten hosts, leaves the accounts override below policy, and lacks a fresh receipts capture. Five other controls pass. The queue identifies the setting to edit and the capture to refresh. Use `viz --no-open` for the local URL alone. Reviews live in the browser's local storage for that origin. Use a fixed `--port` to revisit them in the same browser profile.
+The twelve example hosts share two HSTS settings. Build 42 fixes ten hosts, leaves the accounts override below policy, and lacks a fresh receipts capture. Five other controls pass. The queue identifies the setting to edit and the capture to refresh. Save an opened result or use `rustscope save after.json` to share its reviews between the browser and CLI. If the browser holds review decisions from a previous release of RustScope, open the saved report on the original browser origin and use **Import browser reviews** when offered. The ledger imports decisions it can match to an existing run and check signature.
 
 ### Supply your own evidence
 
@@ -29,7 +58,7 @@ Use [release 42](examples/release-42.json) as the input template. A version 1 bu
 | A07-07 | Redacted session cookie attributes and configured lifetime | Flags, SameSite and both lifetimes match policy |
 | A09-01 | Completed CI sign-in and complete audit window | The correlated event has a timestamp in the window and the expected outcome |
 
-The application supplies these observations. For example, A05 relies on exported SQLx metadata and the CI assertion. RustScope performs no source parsing or live target requests. Each verdict covers its declared control only.
+The application supplies these observations. For example, A05 relies on exported SQLx metadata and the CI assertion. Bundle-only checks work offline. Each verdict covers its declared control only.
 
 For separate files, put the control list and build identity in the manifest and pass one or more observation arrays with `--evidence`.
 
@@ -194,6 +223,16 @@ rustscope show sample i:1 -j
 
 Use the ID printed by `history`. Imported reports have `i:` IDs. Earlier assessments and header, HAR, or Browser Capture archives keep their `s:` and `h:` IDs. Imports and saved reports are readable without an LLM connection. An identical normalized import returns its existing ID.
 
+To share a local assessment with project members, import its saved run as a project owner. Then use the report ID printed by the import to read its assessment snapshot.
+
+```text
+rustscope history
+rustscope import sample --run RUN_ID
+rustscope show sample i:2 --assessment
+```
+
+The project receives a snapshot of the assessment. Later local checks and review decisions remain in the local ledger. A project member with access to the imported report can read the snapshot. In the browser, the Projects workspace accepts assessment JSON through its import flow.
+
 ## Configure an LLM provider
 
 Run `rustscope --connect` or name the provider, as in `rustscope --connect ollama`. This saves a provider profile and selects it as the default. Use `rustscope provider add` to give an additional profile a name. Each profile saves a model ID, API base URL, timeout, maximum output tokens, optional temperature, and API key when required. Leave temperature unset for models that do not support it. The terminal hides credential input. SQLite encrypts keys with the state key. A blank key keeps the saved credential when the provider and base URL stay the same.
@@ -236,29 +275,29 @@ rustscope ai sample i:1 --provider work --model YOUR_MODEL_ID
 
 Before each request, RustScope shows the destination and the fields it will send. The payload contains eligible finding numbers, normalized recorded severity, supported categories, and built-in rule descriptions. The provider receives no imported titles, evidence, report URLs, unrecognized rule IDs, or free text. New guidance excludes out-of-scope and unclassified findings. Existing advice remains readable as history. The output separates recorded findings and evidence from model-generated prose. Remediation priority comes from recorded severity. Check guidance against the original report before making changes.
 
-## Web Application
+## Browser workbench and Projects
 
-Create an account with `rustscope account USER` before starting the web server. Then start the application and open the printed URL in a browser.
+Start the unified workbench with `viz`. Use the evidence workbench without an account. To access authenticated reports, choose **Projects** and sign in with an existing password or account token. You can create an account in the workbench or use `rustscope account USER` to create a token.
 
 ```text
-rustscope webapp
-rustscope webapp --port 8080
+rustscope viz
+rustscope viz --port 8080 --no-open
 ```
 
-The default URL is `http://127.0.0.1:3100`. Sign in with your existing account and token or password. The dashboard shows accessible projects, reports, recent analysis, and your default profile. Use Projects to manage members, import reports, and browse history. Reports can be exported as text or JSON. AI Analysis lets owners select a profile and model and confirm transmission. With LLM Settings, save a profile with a manually entered model ID first, then discover available models or test the saved connection.
+The workbench prints a session URL on `127.0.0.1:3101`. The legacy `webapp` command starts the same interface on port 3100 and leaves opening the printed URL to you. The Projects dashboard shows accessible projects, reports, recent analysis, and your default profile. Owners can manage members, import reports, and request AI analysis. Reports can be exported as text or JSON. AI Analysis asks owners to confirm transmission after selecting a profile and model. With LLM Settings, save a profile with a manually entered model ID first, then discover available models or test the saved connection.
 
-The server binds only to IPv4 loopback and accepts the exact printed host. Keep it local. Stop it with Ctrl+C before using CLI commands against the same state directory. Sessions expire after eight hours and are cleared when the server stops. A new browser tab may ask you to sign in again.
+The server binds only to IPv4 loopback and accepts the exact printed host. Keep the session URL local. CLI commands can use the same state directory while the workbench runs. Project sessions expire after eight hours and are cleared when the server stops. A new browser tab may ask you to sign in again.
 
 The web app can connect to a provider's official origin and to the default local Ollama origin. To use a custom origin, explicitly approve it in the server's environment before starting. Give origins as comma-separated scheme, host, and port values without an API path. Keep the API path in the profile's base URL.
 
 ```sh
 export RUSTSCOPE_WEB_PROVIDER_ORIGINS=http://127.0.0.1:8080
-rustscope webapp
+rustscope viz
 ```
 
 ```cmd
 set "RUSTSCOPE_WEB_PROVIDER_ORIGINS=http://127.0.0.1:8080"
-rustscope webapp
+rustscope viz
 ```
 
 ### Report evidence and analysis jobs
@@ -283,6 +322,8 @@ Validated guidance is cached by account, project, report content, provider, mode
 
 Open **Account Settings → Performance metrics** for this server session's job totals, duration, available token counts, cache hit rate, selected database timings, and process peak RSS on Linux. Job status and metrics are in memory and reset when the server stops. Saved guidance and the cache are stored in SQLite.
 
+The terminal can submit to the same job queue with `rustscope ai PROJECT REPORT --background` and read it with `rustscope job list`, `rustscope job status ID` or `rustscope metrics`. Use `rustscope job cancel ID` to request cancellation. These commands need a running workbench with the same `RUSTSCOPE_STATE`. Pass `--port PORT` if the workbench is not on port 3101, including when using the `webapp` alias on port 3100.
+
 ## Command reference
 
 | Command | Purpose |
@@ -294,9 +335,11 @@ Open **Account Settings → Performance metrics** for this server session's job 
 | `rustscope new PROJECT` | Create a project. |
 | `rustscope project member PROJECT USER viewer\|reviewer` | Assign a project role. |
 | `rustscope import PROJECT FILE` | Import an existing report. |
+| `rustscope import PROJECT --run RUN` | Import a local assessment snapshot as a project owner. |
 | `rustscope run PROJECT` | Analyze the latest import or show its saved guidance. |
 | `rustscope history PROJECT` | List imported and archived reports. |
 | `rustscope show PROJECT REPORT [-j]` | Display a report as text or JSON. |
+| `rustscope show PROJECT REPORT --assessment` | Emit the report's saved assessment snapshot as JSON. |
 | `rustscope --connect [PROVIDER]` | Configure the provider, model, endpoint, limits, and credentials. |
 | `rustscope providers` | List saved profiles and the default. |
 | `rustscope provider add` | Create a named profile. |
@@ -306,7 +349,8 @@ Open **Account Settings → Performance metrics** for this server session's job 
 | `rustscope provider use PROFILE` | Select the default profile. |
 | `rustscope models PROFILE` | Discover model IDs from the saved endpoint. |
 | `rustscope ai PROJECT REPORT [-r] [--provider PROFILE] [--model MODEL]` | View or generate guidance with optional overrides. |
-| `rustscope webapp [--port PORT]` | Start the optional local Web Application. |
+| `rustscope viz [RESULT] [--baseline FILE] [--port PORT] [--no-open]` | Start the unified local workbench. |
+| `rustscope webapp [--port PORT]` | Start the same workbench on port 3100 by default and print its URL. |
 
 ## Migrate a previous Docker installation
 
@@ -332,15 +376,17 @@ Open **Account Settings → Performance metrics** for this server session's job 
 ```sh
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
-cargo test
+cargo test --locked
 cargo build --release
 cargo build
 python3 tests/cli.py
 python3 tests/web.py
 python3 tests/evidence.py
+python3 tests/parity.py
+python3 tests/project_parity.py
 bash tests/install-linux.sh target/release/rustscope
 ```
 
-The Linux integration tests use temporary SQLite state and a loopback provider mock. The CLI suite uses a pseudoterminal, and the Web Application suite exercises the localhost HTTP server. Installer tests use local mock release downloads and verify that upgrades and uninstalls preserve existing state. The [native release workflow](.github/workflows/release.yml) runs installer tests on the target architectures and publishes binaries and checksums for version tags.
+The integration tests use temporary SQLite state and loopback fixtures. The CLI suite uses a pseudoterminal. The parity suites exercise a running workbench, its project API, and shared state across CLI invocations and workbench restarts. Installer tests use local mock release downloads and verify that upgrades and uninstalls preserve existing state. The [native release workflow](.github/workflows/release.yml) runs installer tests on the target architectures and publishes binaries and checksums for version tags.
 
 See the [performance measurements](docs/PERFORMANCE.md) for the paired benchmark and commands to reproduce it.

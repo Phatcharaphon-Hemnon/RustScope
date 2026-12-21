@@ -1,5 +1,9 @@
 # Using RustScope
 
+For an authorized HTTPS endpoint, use `rustscope check URL --format json` and `rustscope viz --no-open` for the latest saved report. One GET observes certificate validation, headers and visible cookie flags. Treat `insufficient_evidence` as **Not assessed**. Add `--bundle FILE` with sanitized evidence from that deployment for application controls. See the [automated demo](examples/demo-app/run.py). Keep URL and bundle controls distinct when reporting coverage.
+
+The CLI and workbench use the same local runs, reviews, filters, exports, and policy defaults. URL checks save automatically. Add `--save` to a bundle-only CLI check, or use `rustscope save RESULT` for an existing result. Run `rustscope history --format json` to list local run IDs and `rustscope report RUN --format json` to read one. Use `latest`, `previous`, or a run ID in place of a result file with `next` and `diff`. Pass `--use-policy` when a CLI check should load saved defaults. Local evidence commands work without project authentication.
+
 ## File-based commands for CI and agents
 
 Run these with this checkout's binary. They work without interactive authentication or a state lock. See [README.md](README.md) for the six checks and [release 42](examples/release-42.json) for a complete input.
@@ -25,10 +29,14 @@ Read `checks[].id`, `verdict`, `evidence_refs`, and `reason` before reporting a 
 | `rustscope ls` | List projects you can access. |
 | `rustscope history PROJECT` | List report IDs for a project. |
 | `rustscope show PROJECT REPORT -j` | Read an existing report in JSON. Use the exact ID from `history`. |
+| `rustscope show PROJECT REPORT --assessment` | Read the assessment JSON from an imported project report. |
 | `rustscope import PROJECT FILE` | Import an existing UTF-8 JSON report as a project owner. |
-| `rustscope webapp` | Start the browser UI on localhost. Use the printed address. |
+| `rustscope import PROJECT --run RUN` | Explicitly copy a saved local assessment into a project as its owner. |
+| `rustscope viz --no-open` | Start the unified browser workbench on IPv4 loopback, default port 3101. Use the printed session URL. |
 
-The project and report commands authenticate through a real terminal. In a session without one, ask for a report export and read the supplied JSON directly. Use disposable state via `RUSTSCOPE_STATE` when verifying CLI or web behavior so you can run checks independently of the user's saved projects. The web app holds the state lock while it is running.
+Project commands authenticate through a real terminal. In a session without one, use a supplied project export or the workbench's authenticated Projects workspace when available. Use disposable state via `RUSTSCOPE_STATE` when verifying CLI or browser behavior. The CLI and workbench can run concurrently against the same state directory. The workbench polls for shared ledger changes every five seconds when the evidence view is active and idle.
+
+For project background analysis, job status, cancellation, and performance metrics, use the same running workbench and state directory. The corresponding CLI commands are `ai PROJECT REPORT --background`, `job list`, `job status ID`, `job cancel ID`, and `metrics`. Add `--port PORT` for a server on a nondefault port. The legacy `webapp` alias starts the same workbench on port 3100 and prints the session URL without opening it.
 
 Read `coverage` and `assessment_scope` before summarizing a report. Retain the report and finding IDs when citing evidence. Counts represent the evidence recorded in the report. Handle an empty category as unverified. Report JSON can contain raw evidence. Quote only the fields necessary for the requested review.
 

@@ -796,6 +796,7 @@ mod tests {
             "findings":[{"finding":1,"risk_explanation":"Risk","recommended_remediation":"Fix"}]})
         .to_string();
         let report = Report {
+            assessment: None,
             title: "Local only".into(),
             http_responses: Vec::new(),
             findings: vec![Finding {

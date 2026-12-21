@@ -226,6 +226,8 @@ impl Finding {
 #[derive(Deserialize, Serialize)]
 pub(crate) struct Report {
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assessment: Option<Value>,
     #[serde(default, alias = "existing_findings")]
     pub findings: Vec<Finding>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -243,17 +245,21 @@ impl Report {
 
     pub(crate) fn from_bytes(bytes: &[u8]) -> Result<Self> {
         ensure!(bytes.len() <= MAX_FILE, "Report exceeds 2 MiB");
-        if let Ok(report) = serde_json::from_slice::<Self>(bytes) {
-            return report.validate();
-        }
         let value: Value = serde_json::from_slice(bytes).context("Expected a JSON report")?;
         Self::from_value(value)
     }
 
-    pub(crate) fn from_value(value: Value) -> Result<Self> {
+    pub(crate) fn from_value(mut value: Value) -> Result<Self> {
+        if value["assessment"].is_object() {
+            value = value["assessment"].take();
+        }
+        if value["checks"].is_array() {
+            return Self::assessment(value);
+        }
         let report = if value.get("findings").is_some()
             || value.get("existing_findings").is_some()
             || value.get("http_responses").is_some()
+            || (value["title"].is_string() && value.get("deterministic_findings").is_none())
         {
             serde_json::from_value(value).context("Invalid report fields or severity")?
         } else {
@@ -264,6 +270,46 @@ impl Report {
             Self::archive(&value)
         };
         report.validate()
+    }
+
+    // Keep the complete immutable assessment for reopening. Only failed
+    // controls become project findings, so coverage gaps stay distinct.
+    fn assessment(value: Value) -> Result<Self> {
+        crate::evidence::next(&value)?;
+        ensure!(
+            serde_json::to_vec(&value)?.len() <= MAX_FILE,
+            "Report exceeds 2 MiB"
+        );
+        let mut findings = Vec::new();
+        for check in value["checks"].as_array().context("Missing checks")? {
+            if check["verdict"] != "fail" {
+                continue;
+            }
+            let rule = check["rule_id"].as_str().context("Missing rule")?;
+            let category = rule.split('-').next().and_then(Category::from_owasp);
+            findings.push(Finding {
+                title: check["id"].as_str().context("Missing check ID")?.to_owned(),
+                severity: serde_json::from_value(check["severity"].clone()).unwrap_or_default(),
+                evidence: json!({"reason":check["reason"],"observed":check["observed"],
+                    "expected":check["expected"],"references":check["evidence_refs"]})
+                .to_string(),
+                rule_id: Some(rule.to_owned()),
+                category,
+            });
+        }
+        let title = format!(
+            "{} · {} · {}",
+            value["project"].as_str().unwrap_or_default(),
+            value["environment"].as_str().unwrap_or_default(),
+            value["build_id"].as_str().unwrap_or_default()
+        );
+        Self {
+            title,
+            assessment: Some(value),
+            findings,
+            http_responses: Vec::new(),
+        }
+        .validate()
     }
 
     fn validate(mut self) -> Result<Self> {
@@ -325,6 +371,7 @@ impl Report {
     pub(crate) fn archive(value: &Value) -> Self {
         Self {
             title: "RustScope archive".into(),
+            assessment: None,
             http_responses: archived_statuses(value)
                 .map(|code| HttpResponse {
                     status: code,

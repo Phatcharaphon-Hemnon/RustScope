@@ -79,8 +79,8 @@ def main(folder):
     assert unavailable["review"]["status"] == "unavailable"
     assert unavailable["checks"] == result["checks"]
 
-    process = subprocess.Popen([BINARY, "viz", after, "--baseline", before, "--no-open"],
-                               stdout=subprocess.PIPE, text=True)
+    process = subprocess.Popen([BINARY, "viz", after, "--baseline", before, "--no-open","--port","0"],
+                               stdout=subprocess.PIPE, text=True,env=dict(os.environ,RUSTSCOPE_STATE=str(folder / "state")))
     try:
         url = process.stdout.readline().strip()
         assert url.startswith("http://127.0.0.1:")

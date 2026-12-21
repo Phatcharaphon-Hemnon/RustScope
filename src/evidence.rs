@@ -431,6 +431,57 @@ pub fn check(bundle: &Value, hardcore: bool) -> Result<Value> {
     }))
 }
 
+/// URL observations and app-side assertions retain their original evidence references.
+pub(crate) fn combine(mut capture: Value, local: Option<Value>, hardcore: bool) -> Result<Value> {
+    capture["mode"] = json!(if hardcore { "hardcore" } else { "standard" });
+    let Some(app) = local else { return Ok(capture) };
+    if let Some(build) = capture["source"]["demo_build"].as_str() {
+        ensure!(
+            app["build_id"] == build,
+            "Demo response and application evidence describe different builds"
+        );
+    }
+    let app_checks = array(&app, "checks")?;
+    let mut checks = Vec::new();
+    for check in array(&capture, "checks")? {
+        let id = &check["rule_id"];
+        if matches!(id.as_str(), Some("A01-01" | "A05-01" | "A09-01"))
+            && app_checks.iter().any(|item| item["rule_id"] == *id)
+        {
+            continue;
+        }
+        checks.push(check.clone());
+    }
+    checks.extend_from_slice(app_checks);
+    checks.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+    let mut total = counts();
+    let mut categories = categories();
+    let mut rules = BTreeMap::new();
+    for check in &checks {
+        let verdict = field(check, "verdict")?;
+        increment(&mut total, verdict);
+        increment(
+            categories
+                .entry(field(check, "category")?.to_owned())
+                .or_insert_with(counts),
+            verdict,
+        );
+        increment(
+            rules.entry(field(check, "rule_id")?).or_insert_with(counts),
+            verdict,
+        );
+    }
+    capture["coverage"] = json!({"total":total,"categories":categories,"rules":rules});
+    capture["source"]["origin"] = capture["project"].clone();
+    for key in ["project", "environment", "revision", "build_id"] {
+        capture[key] = app[key].clone();
+    }
+    capture["consistency"] = app["consistency"].clone();
+    capture["checks"] = Value::Array(checks);
+    result_checks(&capture)?;
+    Ok(capture)
+}
+
 fn result_checks(result: &Value) -> Result<BTreeMap<&str, &Value>> {
     ensure!(result["schema_version"] == 1, "Unsupported result schema");
     for key in [
@@ -582,7 +633,36 @@ const CHANGE_STATUSES: [&str; 5] = [
     "unchanged",
 ];
 
-fn classify(
+fn fresh_record(
+    previous: &Value,
+    candidate: &Value,
+    different_build: bool,
+    same_revision: bool,
+) -> bool {
+    let Some(reference) = candidate["observation_ref"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+    else {
+        return false;
+    };
+    if previous["observation_ref"] == reference
+        || !candidate["evidence_refs"]
+            .as_array()
+            .is_some_and(|refs| refs.iter().any(|r| r == reference))
+    {
+        return false;
+    }
+    match (
+        previous["captured_at"].as_i64(),
+        candidate["captured_at"].as_i64(),
+    ) {
+        (Some(old), Some(new)) => (different_build || same_revision) && new > old,
+        (Some(_), None) => false,
+        _ => different_build,
+    }
+}
+
+pub(crate) fn classify(
     before: Option<&Value>,
     after: Option<&Value>,
     different_build: bool,
@@ -607,19 +687,7 @@ fn classify(
     }
     match candidate["verdict"].as_str() {
         Some(FAIL) => ("persistent", "failure_persists"),
-        Some(PASS)
-            if candidate["evidence_refs"]
-                .as_array()
-                .is_some_and(|refs| !refs.is_empty())
-                && (different_build
-                    || (same_revision
-                        && candidate["observation_ref"].is_string()
-                        && candidate["observation_ref"] != previous["observation_ref"]
-                        && candidate["captured_at"]
-                            .as_i64()
-                            .zip(previous["captured_at"].as_i64())
-                            .is_some_and(|(new, old)| new > old))) =>
-        {
+        Some(PASS) if fresh_record(previous, candidate, different_build, same_revision) => {
             ("verified_fixed", "fresh_evidence_satisfies_policy")
         }
         Some(PASS) => ("not_comparable", "fresh_evidence_required"),
@@ -685,6 +753,38 @@ mod tests {
             .iter()
             .find(|check| check["id"] == id)
             .unwrap()
+    }
+
+    #[test]
+    fn reused_or_older_capture_cannot_close_a_failure() {
+        let before = check(&release(41), false).unwrap();
+        let mut after = check(&release(42), false).unwrap();
+        let original = diff(&before, &after).unwrap();
+        let change = original["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["status"] == "verified_fixed")
+            .unwrap();
+        let item = after["checks"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|item| item["id"] == change["id"])
+            .unwrap();
+        item["observation_ref"] = change["before"]["observation_ref"].clone();
+        item["evidence_refs"] = change["before"]["evidence_refs"].clone();
+        assert_eq!(
+            diff(&before, &after).unwrap()["counts"]["verified_fixed"],
+            9
+        );
+        let mut old = change["before"].clone();
+        let mut new = change["after"].clone();
+        old["captured_at"] = json!(100);
+        for time in [Value::Null, json!(99), json!(100)] {
+            new["captured_at"] = time;
+            assert!(!fresh_record(&old, &new, true, false));
+        }
     }
 
     #[test]

@@ -91,21 +91,22 @@ pub fn add_account(dir: &Path, user: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+pub fn create_account(dir: &Path, user: &str, password: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(account_name(user), "Invalid account name");
+    anyhow::ensure!(
+        password.len() <= 256 && password.chars().count() >= 12,
+        "Use a password with at least 12 characters and at most 256 bytes"
+    );
+    register(dir, user, password)?;
+    Ok(())
+}
+
 const PASSWORD_ROUNDS: NonZeroU32 = match NonZeroU32::new(600_000) {
     Some(rounds) => rounds,
     None => panic!("password iteration count must be nonzero"),
 };
 
-#[cfg(test)]
-fn valid_registration(user: &str, password: &str) -> bool {
-    account_name(user) && password.len() <= 256 && password.chars().count() >= 12
-}
-
-#[cfg(test)]
-pub fn register(dir: &Path, user: &str, password: &str) -> std::io::Result<()> {
-    if !valid_registration(user, password) {
-        return Err(std::io::ErrorKind::InvalidInput.into());
-    }
+fn register(dir: &Path, user: &str, password: &str) -> std::io::Result<()> {
     let salt = Uuid::new_v4();
     let mut hash = [0; 32];
     pbkdf2::derive(

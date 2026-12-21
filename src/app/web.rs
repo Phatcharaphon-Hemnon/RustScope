@@ -17,11 +17,15 @@ use axum::{
     response::{Html, IntoResponse, Response},
     routing::{get, post},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    fs::{self, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -49,12 +53,12 @@ struct App {
     profile_changes: Mutex<()>,
 }
 
-pub(super) async fn serve(port: u16) -> Result<()> {
+pub(super) async fn router(host: String) -> Result<Router> {
     let dir = state();
-    let _lock = lock_state(&dir)?;
-    let store = Store::open(&dir.join("rustscope.sqlite")).await?;
-    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
-    let host = listener.local_addr()?.to_string();
+    let store = {
+        let _lock = lock_state(&dir)?;
+        Store::open(&dir.join("rustscope.sqlite")).await?
+    };
     let origin = format!("http://{host}");
     let mut approved_origins = HashSet::new();
     for configured in std::env::var("RUSTSCOPE_WEB_PROVIDER_ORIGINS")
@@ -83,8 +87,11 @@ pub(super) async fn serve(port: u16) -> Result<()> {
         imports: Semaphore::new(4),
         profile_changes: Mutex::new(()),
     });
-    let router = Router::new()
-        .route("/", get(|| async { Html(include_str!("web/index.html")) }))
+    Ok(Router::new()
+        .route(
+            "/projects",
+            get(|| async { Html(include_str!("web/index.html")) }),
+        )
         .route(
             "/app.css",
             get(|| async {
@@ -105,16 +112,11 @@ pub(super) async fn serve(port: u16) -> Result<()> {
         )
         .route_layer(tower_http::compression::CompressionLayer::new())
         .route("/api", post(api))
+        .route("/api/cli", post(probe))
+        .route("/api/cli-command", post(cli_api))
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024 + 8192))
         .layer(axum::middleware::from_fn_with_state(app.clone(), protect))
-        .with_state(app);
-    println!("RustScope Web Application · {origin}");
-    axum::serve(listener, router)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await?;
-    Ok(())
+        .with_state(app))
 }
 
 async fn protect(
@@ -143,7 +145,7 @@ async fn protect(
         (header::REFERRER_POLICY, "no-referrer"),
         (
             header::CONTENT_SECURITY_POLICY,
-            "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+            "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'",
         ),
     ] {
         response
@@ -225,7 +227,7 @@ enum Action {
     Analyze {
         project: String,
         report: String,
-        profile: String,
+        profile: Option<String>,
         model: Option<String>,
         destination: String,
         regenerate: bool,
@@ -238,6 +240,7 @@ enum Action {
     CancelJob {
         id: String,
     },
+    Jobs,
     Metrics,
 }
 
@@ -254,27 +257,8 @@ async fn api(
     };
     let session_id = session_id(&headers);
     if let Action::Login { user, password } = action {
-        {
-            let mut rate = app.login.lock().await;
-            if rate.0.elapsed() > Duration::from_secs(60) {
-                *rate = (Instant::now(), 0);
-            }
-            if rate.1 >= 12 {
-                return error(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "Too many attempts. Try again in a minute.",
-                );
-            }
-            rate.1 += 1;
-        }
-        let dir = app.dir.clone();
-        let account = user.clone();
-        if password.len() > 4096
-            || !tokio::task::spawn_blocking(move || auth::authenticate(&dir, &account, &password))
-                .await
-                .unwrap_or(false)
-        {
-            return error(StatusCode::UNAUTHORIZED, "Invalid account or credential");
+        if let Some(response) = login_error(&app, user.clone(), password).await {
+            return response;
         }
         let token = format!("{}{}", auth::token(), auth::token());
         let proof = auth::token();
@@ -335,7 +319,188 @@ async fn api(
         )
             .into_response();
     }
-    match perform(&app, &user, action).await {
+    perform_response(&app, &user, action).await
+}
+
+async fn login_error(app: &App, user: String, password: String) -> Option<Response> {
+    let window = {
+        let mut rate = app.login.lock().await;
+        if rate.0.elapsed() > Duration::from_secs(60) {
+            *rate = (Instant::now(), 0);
+        }
+        if rate.1 >= 12 {
+            return Some(error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many attempts. Try again in a minute.",
+            ));
+        }
+        rate.1 += 1;
+        rate.0
+    };
+    let dir = app.dir.clone();
+    if password.len() > 256
+        || !tokio::task::spawn_blocking(move || auth::authenticate(&dir, &user, &password))
+            .await
+            .unwrap_or(false)
+    {
+        return Some(error(
+            StatusCode::UNAUTHORIZED,
+            "Invalid account or credential",
+        ));
+    }
+    let mut rate = app.login.lock().await;
+    if rate.0 == window {
+        rate.1 -= 1;
+    }
+    None
+}
+
+#[derive(Deserialize, Serialize)]
+struct Ticket {
+    origin: String,
+    issued_at: i64,
+    proof: String,
+}
+
+#[derive(Deserialize)]
+struct TicketId {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct CliCommand {
+    user: String,
+    password: String,
+    command: Action,
+}
+
+struct PendingTicket(PathBuf);
+
+impl Drop for PendingTicket {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn tickets(dir: &Path) -> PathBuf {
+    dir.join("cli-tickets")
+}
+
+// Check that the loopback listener can read this state directory before sending credentials.
+pub(super) async fn command(
+    dir: &Path,
+    user: &str,
+    password: &str,
+    port: u16,
+    action: Value,
+) -> Result<Value> {
+    let origin = format!("http://127.0.0.1:{port}");
+    let ticket = Ticket {
+        origin: origin.clone(),
+        issued_at: auth::now(),
+        proof: auth::token(),
+    };
+    let dir = tickets(dir);
+    auth::state_dir(&dir)?;
+    let id = auth::token();
+    let path = dir.join(&id);
+    let mut options = OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(&path)?;
+    let pending = PendingTicket(path);
+    file.write_all(&serde_json::to_vec(&ticket)?)?;
+    drop(file);
+
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(10))
+        .build()?;
+    let response = client
+        .post(format!("{origin}/api/cli"))
+        .header(header::ORIGIN, &origin)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(json!({"id":id}).to_string())
+        .send()
+        .await
+        .with_context(|| format!("Start rustscope viz --port {port} with the same state"))?;
+    let response = response_value(response).await.ok();
+    ensure!(
+        response.as_ref().and_then(|value| value["proof"].as_str()) == Some(ticket.proof.as_str())
+            && !pending.0.try_exists()?,
+        "The workbench at {origin} uses a different state"
+    );
+    let response = client
+        .post(format!("{origin}/api/cli-command"))
+        .header(header::ORIGIN, &origin)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(json!({"user":user,"password":password,"command":action}).to_string())
+        .send()
+        .await
+        .context("Could not reach the workbench")?;
+    response_value(response).await
+}
+
+async fn response_value(response: reqwest::Response) -> Result<Value> {
+    let status = response.status();
+    let value: Value = serde_json::from_slice(&response.bytes().await?)?;
+    ensure!(
+        status.is_success(),
+        "{}",
+        value["error"]
+            .as_str()
+            .unwrap_or("Workbench request failed")
+    );
+    Ok(value)
+}
+
+async fn probe(State(app): State<Arc<App>>, Json(request): Json<TicketId>) -> Response {
+    let unauthorized = || error(StatusCode::UNAUTHORIZED, "Invalid or expired CLI request");
+    if request.id.len() != 32
+        || !request.id.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || request.id != request.id.to_ascii_lowercase()
+    {
+        return unauthorized();
+    }
+    let path = tickets(&app.dir).join(request.id);
+    let Ok(raw) = tokio::fs::read(&path).await else {
+        return unauthorized();
+    };
+    let Ok(ticket) = serde_json::from_slice::<Ticket>(&raw) else {
+        return unauthorized();
+    };
+    if ticket.origin != app.origin || tokio::fs::remove_file(path).await.is_err() {
+        return unauthorized();
+    }
+    if !(0..=30).contains(&auth::now().saturating_sub(ticket.issued_at)) {
+        return unauthorized();
+    }
+    Json(json!({"proof":ticket.proof})).into_response()
+}
+
+async fn cli_api(State(app): State<Arc<App>>, Json(request): Json<CliCommand>) -> Response {
+    if !matches!(
+        request.command,
+        Action::Analyze {
+            background: true,
+            ..
+        } | Action::Job { .. }
+            | Action::CancelJob { .. }
+            | Action::Jobs
+            | Action::Metrics
+    ) {
+        return error(StatusCode::BAD_REQUEST, "Invalid CLI command");
+    }
+    if let Some(response) = login_error(&app, request.user.clone(), request.password).await {
+        return response;
+    }
+    perform_response(&app, &request.user, request.command).await
+}
+
+async fn perform_response(app: &App, user: &str, action: Action) -> Response {
+    match perform(app, user, action).await {
         Ok(value) => Json(value).into_response(),
         Err(err) => {
             let message = err.to_string();
@@ -463,6 +628,7 @@ async fn perform(app: &App, user: &str, action: Action) -> Result<Value> {
         }
         Action::Job { id } => return Ok(json!(app.jobs.status(user, &id)?)),
         Action::CancelJob { id } => app.jobs.cancel(user, &id)?,
+        Action::Jobs => return Ok(json!(app.jobs.list(user))),
         Action::Metrics => {
             let memory = if cfg!(target_os = "linux") {
                 tokio::fs::read_to_string("/proc/self/status")
@@ -501,7 +667,7 @@ async fn perform(app: &App, user: &str, action: Action) -> Result<Value> {
                 "Analysis requires 1–50 eligible recorded findings in the current scope"
             );
             let (settings, key) = store
-                .configured(user, Some(&profile), model.as_deref())
+                .configured(user, profile.as_deref(), model.as_deref())
                 .await?;
             approved(app, &settings)?;
             ensure!(

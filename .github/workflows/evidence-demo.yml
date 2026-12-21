@@ -1,0 +1,55 @@
+name: Evidence demo
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'migrations/**'
+      - 'examples/demo-app/**'
+      - 'examples/release-*.json'
+      - 'tests/evidence.py'
+      - 'tests/parity.py'
+      - 'tests/project_parity.py'
+      - 'tests/url_check.py'
+      - 'tests/cli.py'
+      - 'tests/web.py'
+      - 'Cargo.*'
+      - '.github/workflows/evidence-demo.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  loopback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build RustScope and the demo app
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --locked --bin rustscope --example demo-app
+      - name: Verify one-request behavior, certificate rejection and redaction
+        run: python3 tests/url_check.py
+      - name: Verify evidence evaluation, review and exports
+        run: python3 tests/evidence.py
+      - name: Verify live CLI and workbench parity
+        run: python3 tests/parity.py
+      - name: Verify project authentication, permissions and assessment import
+        run: python3 tests/project_parity.py
+      - name: Verify authenticated CLI and shared job control in a Linux terminal
+        run: |
+          python3 tests/cli.py
+          python3 tests/web.py
+      - name: Check both releases and verify their comparison
+        run: python3 examples/demo-app/run.py
+      - name: Upload release evidence and test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence-demo
+          path: |
+            target/evidence-demo/*.json
+            target/evidence-demo/*.xml
+          if-no-files-found: warn

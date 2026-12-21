@@ -41,6 +41,15 @@ pub(super) struct Status {
     pub error: Option<String>,
 }
 
+#[derive(Serialize)]
+pub(super) struct JobSummary {
+    id: String,
+    project: String,
+    report: String,
+    #[serde(flatten)]
+    status: Status,
+}
+
 struct Entry {
     user: String,
     fingerprint: String,
@@ -50,6 +59,16 @@ struct Entry {
     status: watch::Sender<Status>,
     cancel: watch::Sender<bool>,
     saving: bool,
+}
+
+impl Entry {
+    fn current_status(&self) -> Status {
+        let mut status = self.status.borrow().clone();
+        if !status.phase.terminal() {
+            status.duration_ms = ms(self.started.elapsed());
+        }
+        status
+    }
 }
 
 pub(super) struct Request {
@@ -317,11 +336,24 @@ impl Jobs {
             .get(id)
             .filter(|entry| entry.user == user)
             .context("Job not found")?;
-        let mut status = entry.status.borrow().clone();
-        if !status.phase.terminal() {
-            status.duration_ms = ms(entry.started.elapsed());
-        }
-        Ok(status)
+        Ok(entry.current_status())
+    }
+
+    pub fn list(&self, user: &str) -> Vec<JobSummary> {
+        let entries = self.entries.lock().unwrap();
+        let mut jobs: Vec<_> = entries
+            .iter()
+            .filter(|(_, entry)| entry.user == user)
+            .collect();
+        jobs.sort_by_key(|(_, entry)| std::cmp::Reverse(entry.started));
+        jobs.into_iter()
+            .map(|(id, entry)| JobSummary {
+                id: id.clone(),
+                project: entry.project.clone(),
+                report: entry.report.clone(),
+                status: entry.current_status(),
+            })
+            .collect()
     }
 
     pub fn cancel(&self, user: &str, id: &str) -> Result<()> {

@@ -1,8 +1,9 @@
-use crate::{auth, evidence};
+use super::workbench;
+use crate::auth;
 use anyhow::{Result, ensure};
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Request},
+    extract::{DefaultBodyLimit, Path, Request},
     http::{Method, StatusCode, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
@@ -18,34 +19,31 @@ struct Files {
     baseline: Option<Value>,
 }
 
-fn evaluate(files: Files) -> Result<Value> {
-    let Files { result, baseline } = files;
-    ensure!(
-        result.is_some() || baseline.is_none(),
-        "Open a result before choosing a baseline"
-    );
-    let actions = result
-        .as_ref()
-        .map(evidence::next)
-        .transpose()?
-        .unwrap_or_else(|| json!([]));
-    let diff = match (&baseline, &result) {
-        (Some(before), Some(after)) => Some(evidence::diff(before, after)?),
-        _ => None,
-    };
-    Ok(json!({"result":result,"baseline":baseline,"actions":actions,"diff":diff}))
-}
-
-async fn compare(Json(files): Json<Files>) -> Response {
-    match tokio::task::spawn_blocking(move || evaluate(files)).await {
-        Ok(Ok(view)) => Json(view).into_response(),
-        Ok(Err(error)) => (
+fn reply(result: Result<Value>) -> Response {
+    match result {
+        Ok(data) => Json(data).into_response(),
+        Err(error) => (
             StatusCode::BAD_REQUEST,
             Json(json!({"error":error.to_string()})),
         )
             .into_response(),
+    }
+}
+
+async fn compare(Json(files): Json<Files>) -> Response {
+    let Some(result) = files.result else {
+        return reply(Err(anyhow::anyhow!("Choose an evaluated result")));
+    };
+    match tokio::task::spawn_blocking(move || workbench::evaluate_saved(result, files.baseline))
+        .await
+    {
+        Ok(view) => reply(view),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
+}
+
+async fn action(Json(input): Json<Value>) -> Response {
+    reply(workbench::action(input).await)
 }
 
 fn open_browser(url: &str) -> std::io::Result<()> {
@@ -72,10 +70,14 @@ pub(super) async fn serve(
     port: u16,
     open: bool,
 ) -> Result<()> {
-    let data = Arc::new(serde_json::to_string(&evaluate(Files {
-        result,
-        baseline,
-    })?)?);
+    ensure!(
+        result.is_some() || baseline.is_none(),
+        "Select a result before the baseline"
+    );
+    let data = result
+        .map(|r| workbench::evaluate_saved(r, baseline))
+        .transpose()?
+        .map(Arc::new);
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
     let host = listener.local_addr()?.to_string();
     let origin = format!("http://{host}");
@@ -84,9 +86,16 @@ pub(super) async fn serve(
     let router = Router::new()
         .route(&format!("{session}/"),get(|| async { Html(include_str!("viz.html")) }))
         .route(&format!("{session}/data"),get(move || async move {
-            ([(header::CONTENT_TYPE,"application/json")],data.as_ref().clone())
+            match data{
+                Some(view)=>Json((*view).clone()).into_response(),
+                None=>reply(workbench::view(None,0).await),
+            }
         }))
+        .route(&format!("{session}/action"),post(action))
         .route(&format!("{session}/evaluate"),post(compare))
+        .route(&format!("{session}/history/{{id}}"),get(|Path(id):Path<String>| async move {
+            reply(workbench::view(Some(&id),0).await)
+        }))
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .layer(middleware::from_fn(move |request: Request, next: Next| {
             let allowed = request.headers().get(header::HOST).is_some_and(|h| h == host.as_str())
@@ -98,10 +107,11 @@ pub(super) async fn serve(
                 headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
                 headers.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
                 headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
-                headers.insert(header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'".parse().unwrap());
+                headers.insert(header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'".parse().unwrap());
                 response
             }
         }));
+    let router = router.merge(super::web::router(listener.local_addr()?.to_string()).await?);
     println!("{url}");
     if open && let Err(error) = open_browser(&url) {
         eprintln!("Open the printed URL in your browser ({error}).");
