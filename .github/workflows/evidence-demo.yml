@@ -1,6 +1,8 @@
 name: Evidence demo
 
 on:
+  push:
+    branches: ['codex/rustscope-evidence-engine']
   pull_request:
     paths:
       - 'src/**'
@@ -30,6 +32,8 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           cargo +stable build --locked --bin rustscope --example demo-app
+      - name: Run Rust tests on Linux
+        run: cargo +stable test --locked
       - name: Verify one-request behavior, certificate rejection and redaction
         run: python3 tests/url_check.py
       - name: Verify evidence evaluation, review and exports
