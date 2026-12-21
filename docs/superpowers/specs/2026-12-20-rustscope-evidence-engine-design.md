@@ -2,6 +2,8 @@
 
 **Design draft · Headless CLI first**
 
+Historical design draft. For the current workflow and references, see the [archive index](../../ARCHIVE.md).
+
 When a build fails, RustScope should tell the developer **which change to make, which resources it affects, and what evidence would prove the fix**. The same Rust binary serves terminal users, CI agents, and a local browser workbench. A file-based check runs offline without an account, database, browser, or model.
 
 The [current application](../../ARCHITECTURE.md) explains imported findings. This draft proposes a Rust evaluator that reaches its own verdicts from supplied build artifacts. The examples below illustrate the proposed behavior.
