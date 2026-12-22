@@ -33,7 +33,7 @@ function CoverageTable({ rows }: { rows: CoverageRow[] }) {
         {rows.map((row, index) => (
           <TableRow key={row.key ?? `${row.title}:${row.source}:${index}`}>
             <TableCell>
-              <Button variant="link" type="button" className="text-action" onClick={row.onOpen}>
+              <Button variant="link" size="sm" type="button" className="text-action" onClick={row.onOpen}>
                 {row.title}
               </Button>
             </TableCell>
@@ -80,11 +80,15 @@ type ChangeRow = {
 
 function ChangeRows({ rows }: { rows: ChangeRow[] }) {
   return <>{rows.map((row, index) => (
-    <Button key={index} variant="ghost" type="button" className="highlight" onClick={row.onOpen}>
+    <Button key={index} variant="ghost" size="lg" type="button" className="highlight" onClick={row.onOpen}>
       <Badge variant="ghost" className={'chip '+row.state}>{row.label}</Badge>
       <span><strong>{row.title}</strong><small>{row.subtitle}</small></span>
       {row.before !== undefined && row.after !== undefined
-        ? <span className="note difference">{row.before} → <b>{row.after}</b></span>
+        ? <span className="note difference">
+            <span>{row.before}</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-7-7 7 7-7 7" /></svg>
+            <b>{row.after}</b>
+          </span>
         : <span className="note">{row.note}</span>}
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
     </Button>

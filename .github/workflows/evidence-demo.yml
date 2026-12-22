@@ -16,6 +16,7 @@ on:
       - 'tests/url_check.py'
       - 'tests/cli.py'
       - 'tests/web.py'
+      - 'tests/workbench_browser.cjs'
       - 'Cargo.*'
       - '.github/workflows/evidence-demo.yml'
   workflow_dispatch:
@@ -62,6 +63,13 @@ jobs:
         run: python3 tests/evidence.py
       - name: Verify live CLI and workbench parity
         run: python3 tests/parity.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check rendered control sizes and workbench behavior in Chrome
+        run: |
+          npm --prefix ui ci --ignore-scripts
+          CHROMIUM_PATH="$(command -v google-chrome)" node tests/workbench_browser.cjs
       - name: Verify project authentication, permissions and assessment import
         run: python3 tests/project_parity.py
       - name: Verify authenticated CLI and shared job control in a Linux terminal

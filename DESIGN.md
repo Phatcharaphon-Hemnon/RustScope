@@ -112,7 +112,18 @@ Use `--weight-regular` (400), medium (500), semibold (600) and bold (700) for te
 | 16 | Header height and large spacing |
 | 20 | Outer spacing and viewport allowance |
 
-`--control-sm` is 2rem, md is 2.25rem, and lg is 2.75rem. Icons sm, md and lg are 1rem, 1.25rem and 1.5rem. The header is 4rem and the rail is 14rem. Control heights and density are product-specific choices, not requirements of Impeccable or shadcn/ui.
+Use these shared sizes for the workbench and Projects. Pixel equivalents assume a 16px root font. RustScope defines these sizes to suit the density of each task.
+
+| Role | Height or square size | Use |
+| --- | --- | --- |
+| `--control-sm` | 2rem / 32px | Workspace tabs, table actions and compact filters |
+| `--control-md` | 2.25rem / 36px | Standard buttons, inputs and section navigation |
+| `--control-lg` | 2.75rem / 44px | Primary actions, check and sign-in fields, mobile section switcher |
+| `--icon-sm` | 1rem / 16px | Inline actions and row chevrons |
+| `--icon-md` | 1.25rem / 20px | Section navigation |
+| `--icon-lg` | 1.5rem / 24px | Brand shield |
+
+Set the control’s **minimum** height and count borders and padding inside it. Single-line buttons should render at the chosen size. Allow evidence rows and wrapped labels to grow without clipping. Use the same icon token for width and height. The header is 4rem and the rail is 14rem.
 
 At 1060 px the report rail narrows. At 820 px and below the section button opens an in-flow vertical list and evidence panels stack. Selecting a section closes the list, and Escape returns focus to the button. At 490 px and below the header wraps. Projects uses its own responsive layout.
 

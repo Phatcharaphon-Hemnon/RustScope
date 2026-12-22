@@ -11,7 +11,7 @@ function Table({ className, ...props }: React.ComponentProps<"table">) {
     >
       <table
         data-slot="table"
-        className={cn("tw:w-full tw:caption-bottom tw:text-sm", className)}
+        className={cn("tw:w-full tw:caption-bottom tw:text-sm tw:leading-normal", className)}
         {...props}
       />
     </div>
@@ -69,7 +69,7 @@ function TableHead({ className, ...props }: React.ComponentProps<"th">) {
     <th
       data-slot="table-head"
       className={cn(
-        "tw:h-10 tw:px-2 tw:text-left tw:align-middle tw:font-medium tw:whitespace-nowrap tw:text-foreground tw:[&:has([role=checkbox])]:pr-0 tw:[&>[role=checkbox]]:translate-y-[2px]",
+        "tw:h-(--control-lg) tw:p-2 tw:text-left tw:align-middle tw:font-medium tw:wrap-anywhere tw:text-foreground tw:[&:has([role=checkbox])]:pr-0 tw:[&>[role=checkbox]]:translate-y-(--space-0-5)",
         className
       )}
       {...props}
@@ -82,7 +82,7 @@ function TableCell({ className, ...props }: React.ComponentProps<"td">) {
     <td
       data-slot="table-cell"
       className={cn(
-        "tw:p-2 tw:align-middle tw:whitespace-nowrap tw:[&:has([role=checkbox])]:pr-0 tw:[&>[role=checkbox]]:translate-y-[2px]",
+        "tw:p-2 tw:align-middle tw:wrap-anywhere tw:[&:has([role=checkbox])]:pr-0 tw:[&>[role=checkbox]]:translate-y-(--space-0-5)",
         className
       )}
       {...props}

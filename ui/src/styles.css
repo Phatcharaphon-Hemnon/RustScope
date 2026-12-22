@@ -42,15 +42,10 @@
   --color-destructive: var(--bad);
 }
 
-#overview-coverage [data-slot="table-cell"] {
-  white-space: normal;
-}
-
 #overview-coverage [data-slot="button"] {
-  height: auto;
   justify-content: start;
   color: var(--ink);
-  white-space: normal;
+  padding: var(--space-0);
 }
 
 #overview-coverage [data-slot="button"]:focus-visible {
@@ -58,9 +53,7 @@
 }
 
 #overview-coverage [data-slot="badge"] {
-  white-space: normal;
-  padding: 0;
+  padding: var(--space-0);
   border: 0;
   background: transparent;
-  overflow: visible;
 }

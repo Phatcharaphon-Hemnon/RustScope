@@ -4,7 +4,7 @@ import { cn } from "../utils"
 import * as Slot from "@radix-ui/react-slot"
 
 const buttonVariants = cva(
-  "tw:inline-flex tw:shrink-0 tw:items-center tw:justify-center tw:gap-2 tw:rounded-md tw:text-sm tw:font-medium tw:whitespace-nowrap tw:transition-all tw:outline-none tw:focus-visible:border-ring tw:focus-visible:ring-[3px] tw:focus-visible:ring-ring/50 tw:disabled:pointer-events-none tw:disabled:opacity-50 tw:aria-invalid:border-destructive tw:aria-invalid:ring-destructive/20 tw:dark:aria-invalid:ring-destructive/40 tw:[&_svg]:pointer-events-none tw:[&_svg]:shrink-0 tw:[&_svg:not([class*='size-'])]:size-4",
+  "tw:inline-flex tw:box-border tw:max-w-full tw:items-center tw:justify-center tw:gap-2 tw:rounded-lg tw:text-sm tw:font-medium tw:leading-snug tw:whitespace-normal tw:wrap-anywhere tw:transition-all tw:focus-visible:border-ring tw:focus-visible:ring-(length:--space-0-5) tw:focus-visible:ring-ring/50 tw:disabled:pointer-events-none tw:disabled:opacity-50 tw:aria-invalid:border-destructive tw:aria-invalid:ring-destructive/20 tw:dark:aria-invalid:ring-destructive/40 tw:[&_svg]:pointer-events-none tw:[&_svg]:shrink-0",
   {
     variants: {
       variant: {
@@ -17,17 +17,17 @@ const buttonVariants = cva(
           "tw:bg-secondary tw:text-secondary-foreground tw:hover:bg-secondary/80",
         ghost:
           "tw:hover:bg-accent tw:hover:text-accent-foreground tw:dark:hover:bg-accent/50",
-        link: "tw:text-primary tw:underline-offset-4 tw:hover:underline",
+        link: "tw:text-primary tw:underline-offset-(--space-1) tw:hover:underline",
       },
       size: {
-        default: "tw:h-9 tw:px-4 tw:py-2 tw:has-[>svg]:px-3",
-        xs: "tw:h-6 tw:gap-1 tw:rounded-md tw:px-2 tw:text-xs tw:has-[>svg]:px-1.5 tw:[&_svg:not([class*='size-'])]:size-3",
-        sm: "tw:h-8 tw:gap-1.5 tw:rounded-md tw:px-3 tw:has-[>svg]:px-2.5",
-        lg: "tw:h-10 tw:rounded-md tw:px-6 tw:has-[>svg]:px-4",
-        icon: "tw:size-9",
-        "icon-xs": "tw:size-6 tw:rounded-md tw:[&_svg:not([class*='size-'])]:size-3",
-        "icon-sm": "tw:size-8",
-        "icon-lg": "tw:size-10",
+        default: "tw:min-h-(--control-md) tw:px-4 tw:py-2 tw:has-[>svg]:px-3 tw:[&_svg:not([class*='size-'])]:size-(--icon-md)",
+        xs: "tw:min-h-(--control-sm) tw:gap-1 tw:px-2 tw:py-1 tw:text-xs tw:has-[>svg]:px-1.5 tw:[&_svg:not([class*='size-'])]:size-(--icon-sm)",
+        sm: "tw:min-h-(--control-sm) tw:gap-1.5 tw:px-3 tw:py-1 tw:has-[>svg]:px-2.5 tw:[&_svg:not([class*='size-'])]:size-(--icon-sm)",
+        lg: "tw:min-h-(--control-lg) tw:px-6 tw:py-2 tw:has-[>svg]:px-4 tw:[&_svg:not([class*='size-'])]:size-(--icon-lg)",
+        icon: "tw:min-h-(--control-md) tw:min-w-(--control-md) tw:p-0 tw:[&_svg:not([class*='size-'])]:size-(--icon-md)",
+        "icon-xs": "tw:min-h-(--control-sm) tw:min-w-(--control-sm) tw:p-0 tw:[&_svg:not([class*='size-'])]:size-(--icon-sm)",
+        "icon-sm": "tw:min-h-(--control-sm) tw:min-w-(--control-sm) tw:p-0 tw:[&_svg:not([class*='size-'])]:size-(--icon-sm)",
+        "icon-lg": "tw:min-h-(--control-lg) tw:min-w-(--control-lg) tw:p-0 tw:[&_svg:not([class*='size-'])]:size-(--icon-lg)",
       },
     },
     defaultVariants: {

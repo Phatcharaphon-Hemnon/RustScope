@@ -1,7 +1,7 @@
 // Run from a checkout after `cargo build --locked`:
 //   node tests/workbench_browser.cjs
 // Requires openssl on PATH for the loopback HTTPS certificate.
-// Install playwright-core and set CHROMIUM_PATH to a Chromium executable.
+// Run npm ci in ui/ and set CHROMIUM_PATH to a Chromium executable.
 // PLAYWRIGHT_PATH can point to an absolute path to the playwright-core module.
 // RUSTSCOPE_BIN can override the default target/debug executable.
 const assert = require('node:assert/strict');
@@ -11,7 +11,7 @@ const https = require('node:https');
 const os = require('node:os');
 const path = require('node:path');
 const {promisify} = require('node:util');
-const {chromium} = require(process.env.PLAYWRIGHT_PATH || 'playwright-core');
+const {chromium} = require(process.env.PLAYWRIGHT_PATH || '../ui/node_modules/playwright-core');
 
 const root = path.resolve(__dirname, '..');
 const executable = process.env.RUSTSCOPE_BIN || path.join(root, 'target', 'debug',
@@ -58,6 +58,41 @@ async function noHorizontalOverflow(page) {
     actual:document.documentElement.scrollWidth, viewport:document.documentElement.clientWidth,
   }));
   assert.ok(width.actual <= width.viewport, `Horizontal overflow at ${width.viewport}px: ${width.actual}px`);
+}
+
+// Check the cascade as well as the source. A valid token can still be overridden
+// by a component utility, native padding, or an SVG's intrinsic dimensions.
+async function checkSizes(scope) {
+  const violations = await scope.locator('body').evaluate(async body => {
+    await document.fonts.ready;
+    const errors = [];
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const matches = (px, steps) => steps.some(n => Math.abs(px - n * rem / 16) < 0.6);
+    for (const node of body.querySelectorAll('button, svg, input[type=submit], .release-actions summary')) {
+      const {width, height} = node.getBoundingClientRect();
+      if (!node.getClientRects().length || getComputedStyle(node).visibility === 'hidden') continue;
+      const name = node.id || node.outerHTML.slice(0,90);
+      if (node.matches('svg')) {
+        if (!matches(width,[16,20,24]) || Math.abs(width-height) > 0.5)
+          errors.push([name, width, height]);
+        continue;
+      }
+      const style = getComputedStyle(node);
+      const min = parseFloat(style.minHeight);
+      const sizes = node.matches('.primary, #section-toggle') ? [44] :
+        node.matches('#overview-coverage button, .bar nav button') ? [32] :
+        node.matches('#section-options button') ? [36] : [32,36,44];
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const lines = Array.from(range.getClientRects()).filter(r => r.width && r.height);
+      const growing = lines.some(r => lines.some(other => r.top >= other.bottom));
+      if (!matches(min,sizes) || height + 0.5 < min ||
+          (!growing && Math.abs(height-min) > 0.6) || node.scrollHeight > node.clientHeight + 1)
+        errors.push([name, 'minimum', min, 'rendered', height, 'content', node.scrollHeight]);
+    }
+    return errors;
+  });
+  assert.deepEqual(violations, [], 'Nonstandard or clipped controls and icons');
 }
 
 async function downloadedText(page, selector, filename) {
@@ -154,6 +189,7 @@ async function test() {
     await page.goto(url);
     await waitForText(page,'#release','Run a check');
     assert.ok(await page.locator('#workbench').isHidden());
+    await checkSizes(page);
 
     const before = await cli('check','--bundle',fixture(41),'--save');
     await waitForText(page,'#release','Build 41');
@@ -179,6 +215,7 @@ async function test() {
         await toggle.focus();
         await page.keyboard.press('Enter');
         assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+        await checkSizes(page);
       }
       await tab.focus();
       await page.keyboard.press('Enter');
@@ -189,6 +226,8 @@ async function test() {
     assert.ok(await page.locator('#check-form').isHidden());
     const coverageTable = page.locator('#overview-coverage [data-slot=table]');
     await coverageTable.waitFor();
+    await page.locator('#highlights [data-slot=button]').first().waitFor();
+    await checkSizes(page);
     const coverageButton = coverageTable.locator('[data-slot=button]').first();
     await coverageButton.focus();
     await page.keyboard.press('Enter');
@@ -208,6 +247,7 @@ async function test() {
     await page.locator('#search').fill(checkId);
     await page.locator('#checks button').first().click();
     await page.getByText('Record a decision',{exact:true}).click();
+    await checkSizes(page);
     await page.locator('#detail [name=decision]').selectOption('confirmed');
     await page.locator('#detail [name=author]').fill('Browser reviewer');
     await page.locator('#detail [name=rationale]').fill('Confirmed from the saved capture.');
@@ -234,12 +274,14 @@ async function test() {
     for (const route of ['overview','site','coverage','timeline','compare','fixes','findings','reports','hardcore']) {
       await visit(route);
       await noHorizontalOverflow(page);
+      await checkSizes(page);
     }
     await page.setViewportSize({width:375,height:800});
     await noHorizontalOverflow(page);
     await page.locator('#projects-tab').click();
     const projects = page.frameLocator('#projects');
     await projects.locator('input[name=user]').waitFor();
+    await checkSizes(projects);
     await page.getByText('Create a local account',{exact:true}).click();
     const username = 'browserowner';
     const password = 'fixture-only-password-123';
@@ -257,6 +299,7 @@ async function test() {
     await page.setViewportSize({width:1360,height:900});
     await projects.locator('a[href="#projects"]').click();
     await projects.getByLabel('Project ID').fill('shared-checks');
+    await checkSizes(projects);
     await projects.getByRole('button',{name:'Create project',exact:true}).click();
     await Promise.all([
       page.waitForEvent('dialog').then(dialog => dialog.accept()),

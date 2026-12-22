@@ -56,6 +56,8 @@
   --ink: #f1f1f2;
   --muted: #ababaf;
   --line: #2b2b2e;
+  --control-line: #39393d;
+  --shadow-popover: 0 var(--space-3) calc(var(--unit) * 9) #0006;
   --accent: #d3d3d7;
   --good: #85c8a8;
   --bad: #ed9690;

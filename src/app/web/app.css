@@ -11,7 +11,6 @@
   --project-login-width: 27rem;
   --project-cell-width: 7rem;
   --project-theme-width: 12rem;
-  --project-focus-width: 2px;
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) {
@@ -23,6 +22,7 @@
     --ink: #202024;
     --muted: #52525b;
     --line: #c9c9d0;
+    --control-line: var(--line);
     --accent: #454550;
     --good: #176441;
     --bad: #a72c29;
@@ -38,6 +38,7 @@
   --ink: #202024;
   --muted: #52525b;
   --line: #c9c9d0;
+  --control-line: var(--line);
   --accent: #454550;
   --good: #176441;
   --bad: #a72c29;
@@ -76,11 +77,13 @@ nav { display: grid; gap: var(--space-1); margin: var(--space-0) var(--space-0) 
 nav a {
   display: flex;
   align-items: center;
-  min-height: var(--control-lg);
+  min-height: var(--control-md);
   color: var(--muted);
   border-radius: var(--radius-lg);
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-1-5) var(--space-3);
   font-weight: var(--weight-medium);
+  line-height: var(--leading-snug);
+  overflow-wrap: anywhere;
   text-decoration: none;
 }
 nav a[aria-current="page"], nav a:hover { color: var(--ink); background: var(--raised); }
@@ -130,22 +133,59 @@ p, pre, small { overflow-wrap: anywhere; }
 label { display: grid; gap: var(--space-1); color: var(--muted); font-size: var(--text-sm); font-weight: var(--weight-medium); }
 button, input, select, textarea {
   font: inherit;
+  line-height: var(--leading-snug);
   color: var(--ink);
   background: var(--sidebar);
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-line);
   border-radius: var(--radius-lg);
-  min-height: var(--control-lg);
-  padding: var(--space-2) var(--space-3);
+  min-height: var(--control-md);
+  padding: var(--space-1-5) var(--space-3);
   width: 100%;
   min-width: 0;
 }
-button { width: auto; cursor: pointer; font-weight: var(--weight-semibold); background: var(--raised); }
+button {
+  width: auto;
+  max-width: 100%;
+  cursor: pointer;
+  font-weight: var(--weight-semibold);
+  background: var(--raised);
+  overflow-wrap: anywhere;
+}
 form > button { justify-self: start; }
-button.primary { background: var(--ink); color: var(--wash); border-color: transparent; }
+button.primary {
+  min-height: var(--control-lg);
+  padding-inline: var(--space-4);
+  background: var(--ink);
+  color: var(--wash);
+  border-color: transparent;
+  font-weight: var(--weight-bold);
+}
+.login input { min-height: var(--control-lg); }
 button:hover:not(:disabled) { border-color: var(--accent); }
 button.primary:hover:not(:disabled) { background: var(--accent); color: var(--wash); }
 button:disabled { opacity: .65; cursor: wait; }
-:focus-visible { outline: var(--project-focus-width) solid var(--accent); outline-offset: var(--space-1); }
+input[type="file"] { padding-block: var(--space-0); }
+input::file-selector-button {
+  margin-inline-end: var(--space-2-5);
+  background: var(--raised);
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-md);
+  min-height: var(--control-sm);
+  font: inherit;
+  padding: var(--space-1) var(--space-2);
+  color: var(--ink);
+  cursor: pointer;
+}
+input::file-selector-button:hover { border-color: var(--accent); }
+summary {
+  min-height: var(--control-sm);
+  align-content: center;
+  cursor: pointer;
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+summary::marker { color: var(--muted); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: var(--space-1); }
 pre {
   white-space: pre-wrap;
   font-family: ui-monospace, monospace;

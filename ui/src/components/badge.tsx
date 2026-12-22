@@ -4,7 +4,7 @@ import { cn } from "../utils"
 import * as Slot from "@radix-ui/react-slot"
 
 const badgeVariants = cva(
-  "tw:inline-flex tw:w-fit tw:shrink-0 tw:items-center tw:justify-center tw:gap-1 tw:overflow-hidden tw:rounded-full tw:border tw:border-transparent tw:px-2 tw:py-0.5 tw:text-xs tw:font-medium tw:whitespace-nowrap tw:transition-[color,box-shadow] tw:focus-visible:border-ring tw:focus-visible:ring-[3px] tw:focus-visible:ring-ring/50 tw:aria-invalid:border-destructive tw:aria-invalid:ring-destructive/20 tw:dark:aria-invalid:ring-destructive/40 tw:[&>svg]:pointer-events-none tw:[&>svg]:size-3",
+  "tw:inline-flex tw:w-fit tw:max-w-full tw:items-center tw:justify-center tw:gap-1 tw:rounded-full tw:border tw:border-transparent tw:px-2 tw:py-0.5 tw:text-xs tw:font-medium tw:leading-snug tw:whitespace-normal tw:wrap-anywhere tw:transition-[color,box-shadow] tw:focus-visible:border-ring tw:focus-visible:ring-(length:--space-0-5) tw:focus-visible:ring-ring/50 tw:aria-invalid:border-destructive tw:aria-invalid:ring-destructive/20 tw:dark:aria-invalid:ring-destructive/40 tw:[&>svg]:pointer-events-none tw:[&>svg]:shrink-0 tw:[&>svg]:size-(--icon-sm)",
   {
     variants: {
       variant: {
@@ -16,7 +16,7 @@ const badgeVariants = cva(
         outline:
           "tw:border-border tw:text-foreground tw:[a&]:hover:bg-accent tw:[a&]:hover:text-accent-foreground",
         ghost: "tw:[a&]:hover:bg-accent tw:[a&]:hover:text-accent-foreground",
-        link: "tw:text-primary tw:underline-offset-4 tw:[a&]:hover:underline",
+        link: "tw:text-primary tw:underline-offset-(--space-1) tw:[a&]:hover:underline",
       },
     },
     defaultVariants: {

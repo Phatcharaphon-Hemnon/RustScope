@@ -67,7 +67,7 @@ Use a fresh terminal afterward to return to your regular state directory.
 
 ## Exercise the browser
 
-The optional [browser test](../tests/workbench_browser.cjs) needs Node.js, `playwright-core`, Chromium, and OpenSSL on `PATH` to create the loopback TLS fixture. Set `CHROMIUM_PATH` to the browser executable. If Node can’t resolve `playwright-core`, set `PLAYWRIGHT_PATH` to the module’s absolute path.
+The [browser test](../tests/workbench_browser.cjs) runs in Linux CI and checks rendered button heights, icon sizes, keyboard navigation and shared report behavior. Run `npm --prefix ui ci` from the repository root to install the pinned Playwright driver. Set `CHROMIUM_PATH` to a Chrome or Chromium executable and keep OpenSSL on `PATH` for the loopback TLS fixture. To use a separate driver, set `PLAYWRIGHT_PATH` to its absolute module path.
 
 ```sh
 node tests/workbench_browser.cjs

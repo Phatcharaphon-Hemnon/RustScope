@@ -15,7 +15,7 @@
     :root{
       color-scheme:dark;
       font-family:"Public Sans",system-ui,sans-serif;background:var(--wash);color:var(--ink);
-      font-variant-numeric:tabular-nums;scrollbar-color:#454548 var(--sidebar)
+      font-variant-numeric:tabular-nums;scrollbar-color:var(--muted) var(--sidebar)
     }
     * {
       box-sizing:border-box;
@@ -26,8 +26,8 @@
       line-height:var(--leading-normal);
     }
     ::selection {
-      color:white;
-      background:#484850;
+      color:var(--wash);
+      background:var(--accent);
     }
     [hidden] {
       display:none!important;
@@ -64,13 +64,21 @@
       letter-spacing:-.035em;
       font-weight:var(--weight-bold);
     }
+    .brand-icon {
+      width:var(--icon-lg);
+      height:var(--icon-lg);
+      color:var(--ink);
+      flex:none;
+    }
     .bar nav {
       display:flex;
       margin:var(--space-0) auto var(--space-0) var(--space-16);
       gap:var(--space-3);
     }
-    .bar nav button,#sections button,.text-action,#outcomes button {
+    .bar nav button,button.text-action,#outcomes button {
       min-height:var(--control-sm);
+    }
+    .bar nav button,#sections button,button.text-action,#outcomes button {
       background:none;
       border:0;
       box-shadow:none;
@@ -81,6 +89,7 @@
     }
     .bar nav button[aria-pressed=true] {
       color:var(--ink);
+      background:var(--raised);
     }
     .bar nav button:hover,#sections button:hover {
       color:var(--ink);
@@ -112,7 +121,7 @@
       align-items:center;
       gap:var(--space-3);
       width:100%;
-      height:var(--control-md);
+      min-height:var(--control-md);
       padding-inline:var(--space-4);
       margin-bottom:var(--space-0-5);
       font-size:var(--text-sm);
@@ -121,19 +130,21 @@
       margin-top:var(--space-6);
     }
     #sections button[aria-pressed=true] {
-      background:#29292c;
-      color:#f4f4f5;
+      background:var(--raised);
+      color:var(--ink);
       font-weight:var(--weight-semibold);
     }
-    #sections svg,.highlight svg {
+    #sections svg,.highlight svg,.release-actions summary svg {
       stroke:currentColor;
       fill:none;
       stroke-width:1.65;
       stroke-linejoin:round;
       stroke-linecap:round;
+      flex:none;
+    }
+    #sections svg,.highlight > svg {
       width:var(--icon-md);
       height:var(--icon-md);
-      flex:none;
     }
     .content {
       padding:var(--space-10) clamp(var(--space-6),4vw,var(--space-20)) var(--space-16);
@@ -168,10 +179,10 @@
       gap:var(--space-3);
       position:absolute;
       right:0;
-      top:calc(100% + 8px);
+      top:calc(100% + var(--space-2));
       z-index:3;
       width:min(330px,85vw);
-      box-shadow:0 12px 36px #0006;
+      box-shadow:var(--shadow-popover);
     }
     #report-history {
       max-width:225px;
@@ -281,14 +292,20 @@
     .highlight {
       display:grid;
       align-items:center;
-      grid-template-columns:146px minmax(180px,.83fr) minmax(170px,1.4fr) 18px;
+      grid-template-columns:146px minmax(180px,.83fr) minmax(170px,1.4fr) var(--icon-md);
       gap:var(--space-4);
       width:100%;
+      min-height:var(--control-lg);
       padding:var(--space-4) var(--space-5);
       background:transparent;
       border:0;
       border-radius:0;
       font-size:var(--text-sm);
+      text-align:left;
+      overflow-wrap:anywhere;
+    }
+    .highlight:hover {
+      background:var(--raised);
     }
     .highlight+.highlight {
       border-top:1px solid var(--line);
@@ -303,12 +320,12 @@
       font-weight:var(--weight-regular);
       font-size:var(--text-sm);
     }
-    .highlight svg {
+    .highlight > svg {
       color:var(--muted);
       transition:transform .18s ease-out;
     }
-    .highlight:hover svg {
-      transform:translateX(3px);
+    .highlight:hover > svg {
+      transform:translateX(var(--space-0-5));
     }
     .highlight:focus-visible {
       outline-offset:-3px;
@@ -337,7 +354,7 @@
     }
     #outcomes button:hover,.text-action:hover {
       text-decoration:underline;
-      text-underline-offset:4px;
+      text-underline-offset:var(--space-1);
     }
     .control {
       display:grid;
@@ -364,11 +381,12 @@
     .insufficient_evidence,.not_comparable,.unverified,.gap {
       color:var(--warn);
     }
-    input,select,textarea,button,.release-actions summary {
+    input,select,textarea,button:where(:not([data-slot=button])),.release-actions summary {
       font:inherit;
+      line-height:var(--leading-snug);
       color:inherit;
       background:var(--raised);
-      border:1px solid #39393d;
+      border:1px solid var(--control-line);
       border-radius:var(--radius-lg);
       min-height:var(--control-md);
       padding:var(--space-1-5) var(--space-3);
@@ -392,19 +410,19 @@
       min-width:0;
       max-width:100%;
     }
-    button,.release-actions summary {
+    button:where(:not([data-slot=button])),.release-actions summary {
       cursor:pointer;
       font-weight:var(--weight-semibold);
       text-align:left;
       font-size:var(--text-sm);
       overflow-wrap:anywhere;
     }
-    button:hover,.release-actions summary:hover {
-      background:#29292d;
+    button:where(:not([data-slot=button],.primary)):hover,.release-actions summary:hover {
+      background:var(--sidebar);
     }
     button[aria-pressed=true] {
-      border-color:#74747a;
-      background:#303035;
+      border-color:var(--muted);
+      background:var(--raised);
     }
     button:disabled {
       opacity:.55;
@@ -412,14 +430,14 @@
     }
     .primary {
       min-height:var(--control-lg);
-      background:#ededee;
-      color:#171719;
+      background:var(--ink);
+      color:var(--wash);
       border-color:transparent;
       font-weight:var(--weight-bold);
       padding-inline:var(--space-4);
     }
     .primary:hover {
-      background:#ffffff;
+      background:var(--accent);
     }
     .text-action {
       color:var(--accent);
@@ -484,18 +502,22 @@
       font-weight:var(--weight-medium);
       font-size:var(--text-sm);
     }
-    #check-panel summary::marker {
-      color:var(--muted);
+    input[type=file] {
+      padding-block:var(--space-0);
     }
-    #check-panel input::file-selector-button {
+    input::file-selector-button {
       margin-right:var(--space-2-5);
       background:var(--raised);
-      border:1px solid var(--line);
-      border-radius:var(--radius-sm);
+      border:1px solid var(--control-line);
+      border-radius:var(--radius-md);
+      min-height:var(--control-sm);
       font:inherit;
-      padding:var(--space-0-5) var(--space-2);
+      padding:var(--space-1) var(--space-2);
       color:var(--ink);
       cursor:pointer;
+    }
+    input::file-selector-button:hover {
+      border-color:var(--accent);
     }
     #bundle-picker p {
       margin-top:var(--space-2-5);
@@ -526,9 +548,14 @@
       margin-top:var(--space-3);
     }
     summary {
+      min-height:var(--control-sm);
+      align-content:center;
       cursor:pointer;
       font-weight:var(--weight-semibold);
       overflow-wrap:anywhere;
+    }
+    summary::marker {
+      color:var(--muted);
     }
     details[open]>summary {
       margin-bottom:var(--space-3);
@@ -571,21 +598,21 @@
       color:var(--muted);
       font-weight:var(--weight-medium);
       font-size:var(--text-sm);
-      background:#1b1b1e;
+      background:var(--raised);
     }
     tr:last-child td {
       border-bottom:0;
     }
     td.changed {
-      background:#332b20;
+      background:color-mix(in srgb,var(--paper),var(--warn) 14%);
       color:var(--warn);
     }
     td.added {
-      background:#192e26;
+      background:color-mix(in srgb,var(--paper),var(--good) 14%);
       color:var(--good);
     }
     td.removed {
-      background:#362021;
+      background:color-mix(in srgb,var(--paper),var(--bad) 14%);
       color:var(--bad);
     }
     @media(max-width:1060px){
@@ -596,13 +623,13 @@
         padding-inline:var(--space-2);
       }
       .highlight {
-        grid-template-columns:126px 1fr 18px;
+        grid-template-columns:126px minmax(0,1fr) var(--icon-md);
         gap:var(--space-1) var(--space-3);
       }
       .highlight .note {
         grid-column:2;
       }
-      .highlight svg {
+      .highlight > svg {
         grid-column:3;
         grid-row:1/3;
       }
@@ -655,12 +682,12 @@
       }
       .highlight {
         padding:var(--space-3);
-        grid-template-columns:1fr 18px;
+        grid-template-columns:minmax(0,1fr) var(--icon-md);
       }
       .highlight .note {
         grid-column:1;
       }
-      .highlight svg {
+      .highlight > svg {
         grid-column:2;
         grid-row:1/4;
       }
@@ -681,12 +708,9 @@
       .bar strong {
         font-size:var(--text-base);
       }
-      .bar svg {
-        width:21px;
-      }
       .bar nav button,.bar button {
         font-size:var(--text-xs);
-        padding:var(--space-2) var(--space-1-5);
+        padding-inline:var(--space-1-5);
       }
       #history-control,#report-history {
         width:100%;
@@ -707,7 +731,7 @@
     #overview-coverage td button:hover,#deltas td button:hover,#scope-rows td button:hover {
       color:var(--accent);
       text-decoration:underline;
-      text-underline-offset:4px;
+      text-underline-offset:var(--space-1);
     }
     #overview-coverage td {
       padding:var(--space-2-5) var(--space-1);
@@ -749,6 +773,7 @@
       stroke:currentColor;
       stroke-width:1.8;
       fill:none;
+      flex:none;
     }
     .release-actions summary {
       list-style:none;
@@ -759,16 +784,13 @@
     .release-actions summary::-webkit-details-marker {
       display:none;
     }
-    .release-actions summary:after {
-      content:"";
-      width:var(--space-1-5);
-      height:var(--space-1-5);
-      border:solid var(--muted);
-      border-width:0 1.5px 1.5px 0;
-      transform:translateY(-2px) rotate(45deg);
+    .release-actions summary svg {
+      width:var(--icon-sm);
+      height:var(--icon-sm);
+      color:var(--muted);
     }
-    .release-actions details[open] summary:after {
-      transform:translateY(1px) rotate(225deg);
+    .release-actions details[open] summary svg {
+      transform:rotate(180deg);
     }
     .release-actions details[open] summary {
       background:var(--sidebar);
@@ -785,10 +807,7 @@
     }
     a {
       color:var(--accent);
-      text-underline-offset:3px;
-    }
-    .bar nav button[aria-pressed=true] {
-      color:var(--ink);
+      text-underline-offset:var(--space-0-5);
     }
     #sections[hidden]+.content #check-panel {
       margin-top:var(--space-6);
@@ -796,8 +815,7 @@
     #overview-coverage [data-slot=table-container] {
       overflow:visible;
     }
-    #highlights button.highlight {
-      height:auto;
+    #highlights .highlight {
       white-space:normal;
       justify-items:start;
     }
@@ -846,7 +864,7 @@
       .highlight .note {
         font-size:var(--text-sm);
       }
-      .highlight svg {
+      .highlight > svg {
         align-self:center;
       }
       #sections button {
@@ -894,16 +912,12 @@
         width:100%;
         justify-content:space-between;
         align-items:center;
-        height:var(--control-lg);
+        min-height:var(--control-lg);
         padding:var(--space-0) var(--space-3);
         background:var(--paper);
         border:1px solid var(--line);
         color:var(--ink);
         border-radius:var(--radius-lg);
-      }
-      #section-toggle svg {
-        width:var(--icon-md);
-        height:var(--icon-md);
       }
       #section-toggle[aria-expanded=true] svg {
         transform:rotate(180deg);
@@ -923,11 +937,7 @@
         min-width:0;
         justify-content:flex-start;
         padding:var(--space-0) var(--space-3);
-        height:var(--control-md);
-      }
-      #sections #section-options button[aria-pressed=true] {
-        background:#29292c;
-        color:#f4f4f5;
+        min-height:var(--control-md);
       }
       #sections button:focus-visible {
         outline:2px solid var(--ink);
@@ -940,9 +950,9 @@
 <body>
   <header>
     <div class="container bar">
-      <svg width="26" height="30" viewBox="0 0 26 30" fill="none" aria-hidden="true">
-        <path d="M13 2 24 6v8c0 6-4.7 11-11 14C6.7 25 2 20 2 14V6l11-4Z" stroke="#dbdbde" stroke-width="1.5"/>
-        <path d="m7.5 14.5 3.5 3.5 7.5-8" stroke="#fafafa" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      <svg class="brand-icon" viewBox="0 0 26 30" fill="none" aria-hidden="true">
+        <path d="M13 2 24 6v8c0 6-4.7 11-11 14C6.7 25 2 20 2 14V6l11-4Z" stroke="currentColor" stroke-width="1.5"/>
+        <path d="m7.5 14.5 3.5 3.5 7.5-8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
       <strong>RustScope</strong>
       <nav aria-label="Workspace">
@@ -978,14 +988,14 @@
           <div class="page-tools" id="history-pages" hidden><button id="history-previous" type="button">Previous</button><small id="history-count"></small><button id="history-next" type="button">Next</button></div>
         </div>
         <details id="history-search-picker" hidden>
-          <summary>Search history</summary>
+          <summary>Search history <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
           <form class="panel flow" id="history-search-form">
             <label>Search saved evidence<input id="history-search" type="search" placeholder="Check ID, name, or reference"></label>
             <div class="row"><button type="submit">Search</button><button id="clear-history-search" type="button">Clear</button></div>
           </form>
         </details>
         <details id="file-picker">
-          <summary>Open files</summary>
+          <summary>Open files <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
           <form class="panel" id="files">
             <label>Result file<input type="file" id="result-file" accept=".json,application/json" required></label>
             <label>Baseline file · optional<input type="file" id="baseline-file" accept=".json,application/json"></label>
@@ -1335,30 +1345,35 @@
       changed.sort((a,b) => rank(a)-rank(b));
       byId('headline').textContent = data.diff ? 'Changes since ' +
         (data.baseline.environment === 'url' ? 'capture ' : 'build ') + recordBuild(data.baseline) : 'Needs attention';
-      const box = byId('highlights');
-      box.replaceChildren();
-      if (!changed.length) box.append(el('p',ui.items.length ? 'No open issues in the evaluated checks.' : 'No checks were evaluated.'));
-      for (const {id,check,change,missing} of changed.slice(0,5)) {
+      const empty = byId('empty-changes');
+      empty.textContent = ui.items.length ? 'No open issues in the evaluated checks.' : 'No checks were evaluated.';
+      empty.hidden = changed.length > 0;
+      const highlights = byId('highlights');
+      highlights.hidden = changed.length === 0;
+      byId('all-changes').hidden = changed.length <= 5;
+      const rows = changed.slice(0,5).map(({id,check,change,missing}) => {
         const state = change?.trend === 'regression' ? 'regressed' :
           (change && change.status !== 'unchanged' ? change.status : check.verdict);
-        const row = button('',()=>openFinding(id),{className:'highlight'});
-        const title = el('span');
-        const name = controlDefinition(check.rule_id)?.[0] || check.rule_id;
-        title.append(el('strong',name),el('small',check.rule_id + (check.resource.startsWith('endpoint-') ? '' : ' · '+check.resource)));
-        const d = change?.delta;
-        const note = el('span', missing ? 'No matching record in this run.' :
-          state === 'not_comparable' && change.reason !== 'candidate_insufficient_evidence'
-            ? label(change.reason) : label(check.reason), {className:'note'});
-        if (state !== 'not_comparable' && d && d.before !== d.after) {
-          const value = n => d.unit === 'seconds' && n === 31536000 ? '1 year' :
-            Number(n).toLocaleString()+' '+d.unit;
-          note.classList.add('difference');
-          note.replaceChildren(el('span',value(d.before)), icon('M3 12h17m-7-7 7 7-7 7'), el('b',value(d.after)));
+        const row = {
+          title:controlDefinition(check.rule_id)?.[0] || check.rule_id,
+          subtitle:check.rule_id + (check.resource.startsWith('endpoint-') ? '' : ' · '+check.resource),
+          state,
+          label:label(state),
+          note:missing ? 'No matching record in this run.' :
+            state === 'not_comparable' && change.reason !== 'candidate_insufficient_evidence'
+              ? label(change.reason) : label(check.reason),
+          onOpen:() => openFinding(id),
+        };
+        const delta = change?.delta;
+        if (state !== 'not_comparable' && delta && delta.before !== delta.after) {
+          const value = n => delta.unit === 'seconds' && n === 31536000 ? '1 year' :
+            Number(n).toLocaleString()+' '+delta.unit;
+          row.before = value(delta.before);
+          row.after = value(delta.after);
         }
-        row.append(chip(state),title,note,icon('M9 6l6 6-6 6'));
-        box.append(row);
-      }
-      if (changed.length > 5) box.append(button('View all findings',()=>go('findings'),{className:'text-action'}));
+        return row;
+      });
+      window.renderChanges(highlights, rows);
       const outcomes = byId('outcomes');
       outcomes.replaceChildren();
       const totals = data.result.coverage?.total || {};
