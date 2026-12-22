@@ -97,7 +97,16 @@ pub(super) async fn router(host: String) -> Result<Router> {
             get(|| async {
                 (
                     [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-                    include_str!("web/app.css"),
+                    concat!(include_str!("../../ui/src/tokens.css"), "\n", include_str!("web/app.css")),
+                )
+            }),
+        )
+        .route(
+            "/public-sans.woff2",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "font/woff2")],
+                    include_bytes!("fonts/public-sans.woff2").as_slice(),
                 )
             }),
         )
@@ -145,7 +154,7 @@ async fn protect(
         (header::REFERRER_POLICY, "no-referrer"),
         (
             header::CONTENT_SECURITY_POLICY,
-            "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'",
+            "default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'",
         ),
     ] {
         response

@@ -1,0 +1,66 @@
+@layer theme, utilities;
+@import "tailwindcss/theme.css" layer(theme) prefix(tw);
+@import "tailwindcss/utilities.css" layer(utilities) source(none) prefix(tw);
+@import "./tokens.css";
+@source "./components";
+
+@theme inline {
+  --spacing: var(--unit);
+  --radius-xs: var(--radius-xs);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-xl: var(--radius-xl);
+  --radius-full: var(--radius-full);
+  --text-xs: var(--text-xs);
+  --text-sm: var(--text-sm);
+  --text-base: var(--text-base);
+  --text-lg: var(--text-lg);
+  --text-xl: var(--text-xl);
+  --text-2xl: var(--text-2xl);
+  --text-3xl: var(--text-3xl);
+  --font-weight-regular: var(--weight-regular);
+  --font-weight-medium: var(--weight-medium);
+  --font-weight-semibold: var(--weight-semibold);
+  --font-weight-bold: var(--weight-bold);
+  --leading-tight: var(--leading-tight);
+  --leading-snug: var(--leading-snug);
+  --leading-normal: var(--leading-normal);
+  --color-primary: var(--accent);
+  --color-primary-foreground: var(--paper);
+  --color-background: var(--wash);
+  --color-foreground: var(--ink);
+  --color-muted: var(--raised);
+  --color-muted-foreground: var(--muted);
+  --color-secondary: var(--raised);
+  --color-secondary-foreground: var(--ink);
+  --color-accent: var(--raised);
+  --color-accent-foreground: var(--ink);
+  --color-border: var(--line);
+  --color-input: var(--line);
+  --color-ring: var(--accent);
+  --color-destructive: var(--bad);
+}
+
+#overview-coverage [data-slot="table-cell"] {
+  white-space: normal;
+}
+
+#overview-coverage [data-slot="button"] {
+  height: auto;
+  justify-content: start;
+  color: var(--ink);
+  white-space: normal;
+}
+
+#overview-coverage [data-slot="button"]:focus-visible {
+  box-shadow: none;
+}
+
+#overview-coverage [data-slot="badge"] {
+  white-space: normal;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}

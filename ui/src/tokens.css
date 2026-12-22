@@ -1,0 +1,63 @@
+/* Shared by the workbench bundle and the embedded Projects stylesheet.
+   The 0.25rem unit follows Tailwind's spacing scale. See DESIGN.md for usage. */
+:root {
+  --unit: 0.25rem;
+  --space-0: 0px;
+  --space-0-5: calc(var(--unit) * 0.5);
+  --space-1: var(--unit);
+  --space-1-5: calc(var(--unit) * 1.5);
+  --space-2: calc(var(--unit) * 2);
+  --space-2-5: calc(var(--unit) * 2.5);
+  --space-3: calc(var(--unit) * 3);
+  --space-4: calc(var(--unit) * 4);
+  --space-5: calc(var(--unit) * 5);
+  --space-6: calc(var(--unit) * 6);
+  --space-8: calc(var(--unit) * 8);
+  --space-10: calc(var(--unit) * 10);
+  --space-12: calc(var(--unit) * 12);
+  --space-16: calc(var(--unit) * 16);
+  --space-20: calc(var(--unit) * 20);
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
+  --text-3xl: 1.875rem;
+  --leading-tight: 1.2;
+  --leading-snug: 1.375;
+  --leading-normal: 1.5;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  --radius: var(--space-2);
+  --radius-xs: var(--space-0-5);
+  --radius-sm: var(--space-1);
+  --radius-md: var(--space-1-5);
+  --radius-lg: var(--radius);
+  --radius-xl: var(--space-3);
+  --radius-full: 9999px;
+  --control-sm: var(--space-8);
+  --control-md: calc(var(--unit) * 9);
+  --control-lg: calc(var(--unit) * 11);
+  --icon-sm: var(--space-4);
+  --icon-md: var(--space-5);
+  --icon-lg: var(--space-6);
+  --header-height: var(--space-16);
+  --rail-width: 14rem;
+
+  --sidebar: #141416;
+  --wash: #101012;
+  --paper: #171719;
+  --raised: #222225;
+  --ink: #f1f1f2;
+  --muted: #ababaf;
+  --line: #2b2b2e;
+  --accent: #d3d3d7;
+  --good: #85c8a8;
+  --bad: #ed9690;
+  --warn: #dbb47b;
+}

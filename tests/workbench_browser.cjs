@@ -1,11 +1,13 @@
 // Run from a checkout after `cargo build --locked`:
 //   node tests/workbench_browser.cjs
+// Requires openssl on PATH for the loopback HTTPS certificate.
 // Install playwright-core and set CHROMIUM_PATH to a Chromium executable.
 // PLAYWRIGHT_PATH can point to an absolute path to the playwright-core module.
 // RUSTSCOPE_BIN can override the default target/debug executable.
 const assert = require('node:assert/strict');
 const {execFile, spawn} = require('node:child_process');
 const fs = require('node:fs/promises');
+const https = require('node:https');
 const os = require('node:os');
 const path = require('node:path');
 const {promisify} = require('node:util');
@@ -42,8 +44,13 @@ function serverUrl(server) {
 }
 
 async function waitForText(page, selector, text) {
-  await page.waitForFunction(([css, value]) => document.querySelector(css)?.textContent.includes(value),
-    [selector, text]);
+  try {
+    await page.waitForFunction(([css, value]) => document.querySelector(css)?.textContent.includes(value),
+      [selector, text]);
+  } catch (error) {
+    const actual = await page.locator(selector).textContent({timeout:1000}).catch(() => null);
+    throw new Error(`Expected ${JSON.stringify(text)} in ${selector}. Received ${JSON.stringify(actual)}.`, {cause:error});
+  }
 }
 
 async function noHorizontalOverflow(page) {
@@ -59,6 +66,63 @@ async function downloadedText(page, selector, filename) {
   return fs.readFile(await download.path(),'utf8');
 }
 
+async function captureFixture(state) {
+  const key = path.join(state, 'fixture.key');
+  const cert = path.join(state, 'fixture.pem');
+  await run('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,
+    '-out',cert,'-days','1','-subj','/CN=localhost','-addext','subjectAltName=IP:127.0.0.1',
+    '-addext','basicConstraints=critical,CA:FALSE'], {timeout,windowsHide:true});
+  let requests = 0;
+  const server = https.createServer({key:await fs.readFile(key),cert:await fs.readFile(cert)}, (_, response) => {
+    requests++;
+    response.writeHead(200, {'Content-Type':'text/html',
+      'Strict-Transport-Security':`max-age=${requests === 1 ? 60 : 31536000}`});
+    response.end('<title>Loopback fixture</title>');
+  });
+  await new Promise((resolve, reject) => server.once('error',reject).listen(0,'127.0.0.1',resolve));
+  return {server,cert,url:`https://127.0.0.1:${server.address().port}/`,requests:() => requests};
+}
+
+async function checkCapturedViews(page, cli, visit, fixtureServer) {
+  const capture = () => cli('check', fixtureServer.url);
+  await capture();
+  const urlReport = await capture();
+  const urlRun = (await cli('history')).history[0].id;
+  const urlCoverage = (await cli('coverage', urlRun)).rows;
+  assert.equal(urlCoverage.length, 6);
+  assert.equal(urlCoverage.filter(row => row.source === 'url').length, 3);
+  assert.equal(urlCoverage.filter(row => row.verdict === 'insufficient_evidence').length, 4);
+  const checkIds = urlCoverage.flatMap(row => row.check_ids);
+  assert.equal(checkIds.length, new Set(checkIds).size);
+  assert.deepEqual(checkIds.sort(), urlReport.checks.map(check => check.id).sort());
+
+  const combined = await cli('check', fixtureServer.url, '--bundle', fixture(42));
+  const combinedRun = (await cli('history')).history[0].id;
+  assert.equal(fixtureServer.requests(), 3);
+
+  const open = async (id, build) => {
+    await page.locator('#report-history').selectOption(`run:${id}`);
+    await page.waitForFunction(expected => window.currentAssessment()?.build_id === expected, build);
+  };
+  await visit('overview');
+  await open(urlRun, urlReport.build_id);
+  await visit('site');
+  await waitForText(page,'#policy-results','HSTS');
+  await visit('compare');
+  await page.waitForFunction(() =>
+    document.querySelector('#deltas')?.textContent.replace(/[^0-9]/g, '').includes('31536000'));
+  await visit('coverage');
+  await waitForText(page,'#scope-rows','Not assessed');
+  await open(combinedRun, combined.build_id);
+  await visit('coverage');
+  await waitForText(page,'#scope-rows','Application evidence');
+  assert.ok((await cli('coverage', combinedRun)).rows.some(row => row.category === 'A02:2025' && row.source === 'url'));
+  await open(urlRun, urlReport.build_id);
+  await visit('timeline');
+  await waitForText(page,'#timeline-list','Verified fixed');
+  assert.equal(fixtureServer.requests(), 3);
+}
+
 async function test() {
   assert.ok(process.env.CHROMIUM_PATH, 'Set CHROMIUM_PATH to the Chromium executable.');
   const state = await fs.mkdtemp(path.join(os.tmpdir(), 'rustscope-workbench-browser-'));
@@ -70,8 +134,10 @@ async function test() {
     return JSON.parse(stdout);
   };
   const pageErrors = [];
-  let server, serverClosed, browser;
+  let server, serverClosed, browser, fixtureServer;
   try {
+    fixtureServer = await captureFixture(state);
+    env.RUSTSCOPE_TEST_CA_PEM = fixtureServer.cert;
     server = spawn(executable, ['viz','--port','0','--no-open'], {cwd:root, env, windowsHide:true});
     serverClosed = new Promise(resolve => server.once('close',resolve));
     const url = await serverUrl(server);
@@ -79,6 +145,12 @@ async function test() {
     const page = await browser.newPage({viewport:{width:1360,height:900}});
     page.setDefaultTimeout(timeout);
     page.on('pageerror', error => pageErrors.push(error));
+    for (const [asset, mime] of [['workbench.js','text/javascript'],['workbench.css','text/css']]) {
+      const response = await page.request.get(url + asset);
+      assert.equal(response.status(), 200);
+      assert.match(response.headers()['content-type'], new RegExp(`^${mime}`));
+      assert.equal(response.headers()['x-content-type-options'], 'nosniff');
+    }
     await page.goto(url);
     await waitForText(page,'#release','Run a check');
     assert.ok(await page.locator('#workbench').isHidden());
@@ -87,6 +159,9 @@ async function test() {
     await waitForText(page,'#release','Build 41');
     assert.deepEqual(await page.evaluate(() => window.currentAssessment()), before);
 
+    await page.locator('#new-check').click();
+    const bundlePicker = page.locator('#bundle-picker > summary');
+    if (await bundlePicker.count()) await bundlePicker.click();
     await page.locator('#check-bundle').setInputFiles(fixture(42));
     await page.locator('#check-form button.primary').click();
     await waitForText(page,'#release','Build 42');
@@ -96,6 +171,40 @@ async function test() {
     assert.deepEqual(await page.evaluate(() => window.currentAssessment()), after);
     await noHorizontalOverflow(page);
 
+    assert.ok(await page.locator('#section-toggle').isHidden());
+    const visit = async name => {
+      const tab = page.locator('#sections [data-page="' + name + '"]');
+      const toggle = page.locator('#section-toggle');
+      if (await toggle.isVisible()) {
+        await toggle.focus();
+        await page.keyboard.press('Enter');
+        assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+      }
+      await tab.focus();
+      await page.keyboard.press('Enter');
+      assert.equal(await tab.getAttribute('aria-pressed'), 'true');
+      if (await toggle.isVisible()) assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+    };
+    assert.ok(await page.locator('#overview').isVisible());
+    assert.ok(await page.locator('#check-form').isHidden());
+    const coverageTable = page.locator('#overview-coverage [data-slot=table]');
+    await coverageTable.waitFor();
+    const coverageButton = coverageTable.locator('[data-slot=button]').first();
+    await coverageButton.focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await page.locator('#sections [data-page=findings]').getAttribute('aria-pressed'), 'true');
+    await visit('coverage');
+    await waitForText(page,'#scope-rows','A01');
+    await visit('timeline');
+    await waitForText(page,'#timeline-list','41');
+    const savedAfter = (await cli('history')).history[0].id;
+    await page.locator('#report-history').selectOption(`run:${savedAfter}`);
+    await cli('check','--bundle',fixture(41),'--save');
+    const newer = (await cli('history')).history[0].id;
+    assert.notEqual(newer, savedAfter);
+    await visit('overview');
+    await page.locator('#highlights button').first().click();
+    assert.ok(await page.locator('#detail').isVisible());
     await page.locator('#search').fill(checkId);
     await page.locator('#checks button').first().click();
     await page.getByText('Record a decision',{exact:true}).click();
@@ -104,10 +213,12 @@ async function test() {
     await page.locator('#detail [name=rationale]').fill('Confirmed from the saved capture.');
     await page.getByRole('button',{name:'Save decision',exact:true}).click();
     await waitForText(page,'#message','Decision saved');
-    const reviewed = await cli('findings','--decision','confirmed');
+    const reviewed = await cli('findings',savedAfter,'--decision','confirmed');
     assert.deepEqual(reviewed.map(row => row.id), [checkId]);
+    assert.deepEqual(await cli('findings',newer,'--decision','confirmed'), []);
+    assert.equal(await page.locator('#report-history').inputValue(), `run:${savedAfter}`);
 
-    await page.getByText('Export filtered checks',{exact:true}).click();
+    await visit('reports');
     await page.locator('#export-format').selectOption('json');
     const exported = JSON.parse(await downloadedText(page,'#export','rustscope-evidence.json'));
     assert.deepEqual(exported.selected_checks.map(row => row.id), [checkId]);
@@ -115,6 +226,15 @@ async function test() {
     const full = JSON.parse(await downloadedText(page,'#download-run','rustscope-run.json'));
     assert.deepEqual(full, after);
 
+    await page.setViewportSize({width:390,height:800});
+    await page.locator('#section-toggle').click();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#section-toggle').getAttribute('aria-expanded'),'false');
+    assert.equal(await page.evaluate(() => document.activeElement.id),'section-toggle');
+    for (const route of ['overview','site','coverage','timeline','compare','fixes','findings','reports','hardcore']) {
+      await visit(route);
+      await noHorizontalOverflow(page);
+    }
     await page.setViewportSize({width:375,height:800});
     await noHorizontalOverflow(page);
     await page.locator('#projects-tab').click();
@@ -147,9 +267,10 @@ async function test() {
     assert.equal(await page.locator('#report-history').inputValue(),'files');
     assert.deepEqual(await page.evaluate(() => window.currentAssessment()), after);
 
-    await page.locator('#report-history').selectOption('');
+    await page.locator('#report-history').selectOption(`run:${savedAfter}`);
     await page.locator('#save-report').waitFor({state:'hidden'});
     assert.deepEqual(await page.evaluate(() => window.currentAssessment()), after);
+    await checkCapturedViews(page, cli, visit, fixtureServer);
     assert.deepEqual(pageErrors, []);
     console.log('Workbench browser regression passed.');
   } catch (error) {
@@ -161,6 +282,7 @@ async function test() {
     } finally {
       server?.kill();
       await serverClosed;
+      if (fixtureServer) await new Promise(resolve => fixtureServer.server.close(resolve));
       await fs.rm(state, {recursive:true, force:true, maxRetries:5, retryDelay:100});
     }
   }

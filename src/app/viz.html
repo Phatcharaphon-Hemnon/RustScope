@@ -4,133 +4,952 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Evidence workbench · RustScope</title>
+  <link rel="stylesheet" href="./workbench.css">
   <style>
-    :root{color-scheme:light;--navy:#101e36;--ink:#152741;--muted:#53637a;--line:#dae2ed;--wash:#f3f6fa;--paper:white;--blue:#234d96;--bad:#a11e39;--warn:#80540b;--good:#176a50}
-    *{box-sizing:border-box}
-    body{margin:0;background:var(--wash);color:var(--ink);font:14px/1.5 system-ui,sans-serif}
-    header{background:var(--navy);color:white}
-    .container{max-width:1500px;padding:0 clamp(16px,3.5vw,56px);margin:auto}
-    .bar{display:flex;align-items:center;gap:14px;min-height:61px}
-    .bar strong{font-size:1.13rem;letter-spacing:-.02em}
-    .bar nav{display:flex;gap:4px;margin-left:auto;align-self:stretch}
-    .bar nav button{border:0;border-radius:0;padding:8px clamp(9px,2vw,20px);color:#c1cfe4;background:transparent;border-bottom:3px solid transparent}
-    .bar nav button[aria-pressed="true"]{color:white;border-bottom-color:#8fbbf2;box-shadow:none;background:#ffffff0d}
-    .bar nav button:hover{color:white;background:#ffffff16}
-    #projects{width:100%;height:calc(100dvh - 132px);border:0;display:block}
-    #projects[inert]{pointer-events:none;opacity:.65}
-    #account-panel{padding-block:10px}
-    #check-panel.flow>*+*,#check-form.flow>*+*{margin-top:8px}
-    #check-form .run-actions{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
-    #check-form .run-actions p{margin:0}
-    #check-form>p{margin-bottom:0}
-    #check-panel details{padding-top:6px}
-    #check-panel .intake{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-    #check-options{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-    #bundle-form{max-width:700px}
-    .release-head{padding:12px 0;border-bottom:1px solid var(--line)}
-    .page-tools{display:flex;gap:8px;align-items:center;margin-top:8px}
-    details[open]>summary{margin-bottom:8px}
-    #detail,#comparison,.meta details{overflow-x:auto}
-    td,th{overflow-wrap:anywhere}
-    .bar svg{flex:none}
-    main.container{padding-top:24px;padding-bottom:55px}
-    .release-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap}
-    #release{margin:8px 0 0;overflow-wrap:anywhere}
-    .release-actions{display:flex;gap:9px;align-items:flex-end;flex-wrap:wrap}
-    .release-actions details{position:relative;margin:0;padding:0;border:0}
-    .release-actions summary{border:1px solid #aebbd0;border-radius:7px;background:white;padding:7px 11px}
-    #report-history{width:clamp(190px,21vw,320px)}
-    #saved-baseline{width:clamp(168px,19vw,245px)}
-    #files{display:grid;gap:12px;padding:16px;position:absolute;z-index:2;right:0;top:calc(100% + 6px);width:min(320px,calc(100vw - 32px));box-shadow:0 8px 24px #0002}
-    h1,h2,h3,p{margin:0 0 10px}
-    h1{font-size:clamp(1.7rem,3vw,2.4rem);line-height:1.12;letter-spacing:-.04em;margin:0;overflow-wrap:anywhere}
-    h2{font-size:1.12rem;line-height:1.3}
-    h3{font-size:1rem}
-    small,.muted{color:var(--muted)}
-    .panel{background:var(--paper);border:1px solid var(--line);border-radius:11px;padding:17px;min-width:0}
-    .flow>*+*{margin-top:16px}
-    .row{display:flex;gap:12px;flex-wrap:wrap;align-items:end}
-    .spread{justify-content:space-between}
-    label{display:grid;gap:4px;font-weight:600;font-size:.85rem}
-    input,select,textarea,button{font:inherit;color:inherit;min-width:0}
-    input,select,textarea{border:1px solid #aebbd0;border-radius:6px;padding:6px 8px;background:white;width:100%}
-    button{cursor:pointer;border:1px solid #aebbd0;border-radius:6px;background:white;padding:6px 10px;font-weight:600;text-align:left}
-    button:hover{background:#eaf0fa}
-    button:disabled{cursor:default;opacity:.55}
-    :focus-visible{outline:3px solid #3868bb;outline-offset:2px}
-    .primary{background:var(--blue);border-color:var(--blue);color:white}
-    .primary:hover{background:#183f84}
-    .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(95px,1fr));gap:8px}
-    .metric{background:#f6f8fc;padding:10px 12px;border:1px solid var(--line);border-top:2px solid currentColor;font-size:.8rem}
-    .meta{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:start}
-    .meta details{flex:1 1 220px;margin:0}
-    .metric strong{font-size:1.6rem;display:block;font-variant-numeric:tabular-nums;line-height:1.15}
-    .metric span{display:block;margin-top:5px}
-    button[aria-pressed="true"]{border-color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue);background:#eaf0fa}
-    .fail,.new,.persistent,.lost,.regressed{color:var(--bad)}
-    .pass,.verified_fixed{color:var(--good)}
-    .insufficient_evidence,.not_comparable,.unverified{color:var(--warn)}
-    .chip{display:inline-flex;align-items:center;border-radius:5px;background:#edf2f9;font-size:.75rem;font-weight:650;padding:2px 7px}
-    .chip.fail,.chip.new,.chip.persistent,.chip.regressed{background:#fcecf0}
-    .chip.pass,.chip.verified_fixed{background:#e7f6ee}
-    .chip.insufficient_evidence,.chip.not_comparable,.chip.unverified{background:#fff2d9}
-    .controls{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
-    .control{display:grid;gap:4px;align-content:start;overflow-wrap:anywhere;padding:8px 10px;border-color:var(--line)}
-    .control code{font-size:.78rem;color:var(--blue)}
-    .control small{font-size:.73rem;font-weight:500}
-    .workspace{display:grid;grid-template-columns:minmax(245px, .72fr) minmax(0,1.65fr);gap:16px;align-items:start}
-    .search{flex:1 1 220px}
-    #checks{max-height:68vh;overflow:auto;padding:3px}
-    #checks button{display:block;width:100%;margin:5px 0;background:white;padding:9px;border-color:var(--line)}
-    #checks button:hover{background:#f3f6fb}
-    #checks button[aria-pressed="true"]{background:#eaf1fc;border-color:var(--blue)}
-    #checks .chip{margin:5px 5px 0 0}
-    #checks summary{font-size:.8rem;color:var(--muted)}
-    .item{font-weight:650;overflow-wrap:anywhere}
-    .item-meta{display:block}
-    details{border-top:1px solid var(--line);padding-top:8px;margin-top:10px}
-    summary{cursor:pointer;font-weight:650;overflow-wrap:anywhere}
-    pre,code,td{overflow-wrap:anywhere}
-    pre{white-space:pre-wrap;margin:0;background:var(--wash);padding:9px;border-radius:6px}
-    table{border-collapse:collapse;width:100%;font-size:.88rem}
-    th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
-    th{background:#edf2f8;color:var(--muted);font-weight:650}
-    tr:last-child td{border-bottom:0}
-    td.changed{background:#fff2d9;color:#684409}
-    td.added{background:#e7f6ee;color:var(--good)}
-    td.removed{background:#fcecf0;color:var(--bad)}
-    td:last-child.changed,td:last-child.added,td:last-child.removed{font-weight:650}
-    .slate{background:#f8fafe;border:1px solid var(--line);padding:13px;border-radius:8px;overflow-wrap:anywhere}
-    .slate>*+*{margin-top:8px}
-    .slate h3,.slate p,.panel-heading h2{margin-bottom:0}
-    .detail-head{align-items:start}
-    .detail-head h2{font-size:1.3rem;margin:0}
-    .detail-head code{color:var(--muted)}
-    .detail-head button{font-size:.8rem}
-    .gap{background:#fff7e7;border:1px solid #e8cf9f;padding:9px 10px;border-radius:5px}
-    #advice-form,#history-search-form{position:absolute;right:0;top:calc(100% + 6px);z-index:2;width:min(280px,calc(100vw - 32px));box-shadow:0 8px 24px #0002}
-    .columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-    .error{color:var(--bad);font-weight:600}
-    #run-error,#message{padding:9px 12px;background:white;border:1px solid var(--line);border-radius:7px;overflow-wrap:anywhere}
-    ul{margin:6px 0;padding-left:20px}
-    [hidden]{display:none!important}
-    @media(max-width:1000px){.controls{grid-template-columns:repeat(3,minmax(0,1fr))}}
-    @media(max-width:720px){.workspace,.columns,#check-panel .intake{grid-template-columns:1fr}#checks{max-height:42vh}.controls,#check-options{grid-template-columns:repeat(2,minmax(0,1fr))}}
-    @media(max-width:440px){#files,#advice-form,#history-search-form{left:0;right:auto}.bar{gap:7px}.bar strong{font-size:1rem}.bar nav button{padding-inline:7px}}
-  </style>
+    @font-face {
+      font-family:"Public Sans";
+      src:url("./public-sans.woff2") format("woff2");
+      font-weight:100 900;
+      font-display:swap;
+    }
+    :root{
+      color-scheme:dark;
+      font-family:"Public Sans",system-ui,sans-serif;background:var(--wash);color:var(--ink);
+      font-variant-numeric:tabular-nums;scrollbar-color:#454548 var(--sidebar)
+    }
+    * {
+      box-sizing:border-box;
+    }
+    body {
+      margin:var(--space-0);
+      font-size:var(--text-sm);
+      line-height:var(--leading-normal);
+    }
+    ::selection {
+      color:white;
+      background:#484850;
+    }
+    [hidden] {
+      display:none!important;
+    }
+    .sr-only {
+      position:absolute;
+      clip-path:inset(50%);
+      height:1px;
+      width:1px;
+      overflow:hidden;
+    }
+    header {
+      background:var(--sidebar);
+      border-bottom:1px solid var(--line);
+    }
+    .container {
+      max-width:1600px;
+      margin:auto;
+      padding:var(--space-0) var(--space-8);
+    }
+    .bar,.row,.page-tools,.release-head,.release-actions,.run-actions {
+      display:flex;
+      align-items:center;
+      gap:var(--space-3);
+      flex-wrap:wrap;
+    }
+    .bar {
+      height:var(--header-height);
+      gap:var(--space-2-5);
+      flex-wrap:nowrap;
+    }
+    .bar strong {
+      font-size:var(--text-lg);
+      letter-spacing:-.035em;
+      font-weight:var(--weight-bold);
+    }
+    .bar nav {
+      display:flex;
+      margin:var(--space-0) auto var(--space-0) var(--space-16);
+      gap:var(--space-3);
+    }
+    .bar nav button,#sections button,.text-action,#outcomes button {
+      min-height:var(--control-sm);
+      background:none;
+      border:0;
+      box-shadow:none;
+    }
+    .bar nav button,#sections button {
+      font-weight:var(--weight-medium);
+      color:var(--muted);
+    }
+    .bar nav button[aria-pressed=true] {
+      color:var(--ink);
+    }
+    .bar nav button:hover,#sections button:hover {
+      color:var(--ink);
+      background:var(--paper);
+    }
+    #projects {
+      width:100%;
+      height:calc(100dvh - var(--header-height) - var(--space-20));
+      border:0;
+      display:block;
+    }
+    #account-panel {
+      padding:var(--space-3) var(--space-0);
+    }
+    #report-workspace {
+      max-width:1600px;
+      margin:auto;
+      display:grid;
+      grid-template-columns:var(--rail-width) minmax(0,1fr);
+    }
+    #sections {
+      min-height:calc(100dvh - var(--header-height) - var(--space-1) - 1px);
+      padding:var(--space-8) var(--space-4);
+      background:var(--sidebar);
+      border-right:1px solid var(--line);
+    }
+    #sections button {
+      display:flex;
+      align-items:center;
+      gap:var(--space-3);
+      width:100%;
+      height:var(--control-md);
+      padding-inline:var(--space-4);
+      margin-bottom:var(--space-0-5);
+      font-size:var(--text-sm);
+    }
+    #sections button:nth-child(5),#sections button:last-child {
+      margin-top:var(--space-6);
+    }
+    #sections button[aria-pressed=true] {
+      background:#29292c;
+      color:#f4f4f5;
+      font-weight:var(--weight-semibold);
+    }
+    #sections svg,.highlight svg {
+      stroke:currentColor;
+      fill:none;
+      stroke-width:1.65;
+      stroke-linejoin:round;
+      stroke-linecap:round;
+      width:var(--icon-md);
+      height:var(--icon-md);
+      flex:none;
+    }
+    .content {
+      padding:var(--space-10) clamp(var(--space-6),4vw,var(--space-20)) var(--space-16);
+      min-width:0;
+      width:100%;
+      max-width:1330px;
+      margin-inline:auto;
+    }
+    #sections[hidden]+.content {
+      grid-column:1/-1;
+      max-width:950px;
+      padding-top:12vh;
+    }
+    .release-head,.spread {
+      justify-content:space-between;
+    }
+    .release-head {
+      padding-bottom:var(--space-6);
+      border-bottom:1px solid var(--line);
+    }
+    .release-actions {
+      gap:var(--space-2);
+    }
+    .release-actions details {
+      position:relative;
+      margin:var(--space-0);
+      padding:var(--space-0);
+      border:0;
+    }
+    #history-search-form,#files {
+      display:grid;
+      gap:var(--space-3);
+      position:absolute;
+      right:0;
+      top:calc(100% + 8px);
+      z-index:3;
+      width:min(330px,85vw);
+      box-shadow:0 12px 36px #0006;
+    }
+    #report-history {
+      max-width:225px;
+    }
+    .flow>*+* {
+      margin-top:var(--space-4);
+    }
+    h1,h2,h3,p {
+      margin:var(--space-0);
+      overflow-wrap:anywhere;
+    }
+    h1 {
+      font-size:var(--text-3xl);
+      line-height:var(--leading-tight);
+      font-weight:var(--weight-bold);
+      letter-spacing:-.035em;
+    }
+    h2 {
+      font-size:var(--text-xl);
+      font-weight:var(--weight-semibold);
+      letter-spacing:-.02em;
+    }
+    h3 {
+      font-size:var(--text-base);
+      font-weight:var(--weight-semibold);
+    }
+    p {
+      max-width:72ch;
+    }
+    small,.muted,#release,.note {
+      color:var(--muted);
+    }
+    small {
+      font-size:var(--text-sm);
+    }
+    #release {
+      margin-top:var(--space-1-5);
+      font-size:var(--text-sm);
+      white-space:pre-wrap;
+    }
+    #workbench {
+      margin-top:var(--space-8);
+    }
+    [data-view]:focus {
+      outline:none;
+    }
+    .overview-title {
+      margin:var(--space-8) var(--space-0) var(--space-3);
+    }
+    .overview-title:first-child {
+      margin-top:var(--space-0);
+    }
+    .panel,.slate,#highlights,#overview-coverage {
+      border-radius:var(--radius-xl);
+      background:var(--paper);
+      border:1px solid var(--line);
+      min-width:0;
+    }
+    .panel,.slate {
+      padding:var(--space-5);
+    }
+    .slate {
+      background:var(--wash);
+      overflow-wrap:anywhere;
+    }
+    .slate>*+* {
+      margin-top:var(--space-2);
+    }
+    #highlights,#overview-coverage {
+      overflow:hidden;
+    }
+    #overview-coverage {
+      border-radius:0;
+      background:none;
+      border:0;
+    }
+    #overview-coverage th {
+      background:transparent;
+      border-top:0;
+    }
+    #overview-coverage td,#overview-coverage th {
+      padding-inline:var(--space-1);
+    }
+    #overview-coverage td:last-child,#overview-coverage th:last-child {
+      width:24%;
+    }
+    #overview-coverage .chip,#outcomes button {
+      font-weight:var(--weight-medium);
+    }
+    #overview-coverage .chip:before,#outcomes button:before {
+      width:var(--space-1-5);
+      height:var(--space-1-5);
+    }
+    #overview-coverage .chip.pass,#outcomes button.pass {
+      color:var(--muted);
+    }
+    #overview-coverage .chip.pass:before,#outcomes button.pass:before {
+      background:var(--good);
+    }
+    .overview-title .text-action {
+      color:var(--muted);
+      font-weight:var(--weight-medium);
+    }
+    .overview-title .text-action:hover {
+      color:var(--ink);
+    }
+    .highlight {
+      display:grid;
+      align-items:center;
+      grid-template-columns:146px minmax(180px,.83fr) minmax(170px,1.4fr) 18px;
+      gap:var(--space-4);
+      width:100%;
+      padding:var(--space-4) var(--space-5);
+      background:transparent;
+      border:0;
+      border-radius:0;
+      font-size:var(--text-sm);
+    }
+    .highlight+.highlight {
+      border-top:1px solid var(--line);
+    }
+    .highlight small {
+      display:block;
+      font-weight:var(--weight-regular);
+      margin-top:var(--space-0-5);
+      overflow-wrap:anywhere;
+    }
+    .highlight .note {
+      font-weight:var(--weight-regular);
+      font-size:var(--text-sm);
+    }
+    .highlight svg {
+      color:var(--muted);
+      transition:transform .18s ease-out;
+    }
+    .highlight:hover svg {
+      transform:translateX(3px);
+    }
+    .highlight:focus-visible {
+      outline-offset:-3px;
+    }
+    #outcomes,.metrics,.controls {
+      display:flex;
+      flex-wrap:wrap;
+      gap:var(--space-1-5) var(--space-4);
+      margin:var(--space-2) var(--space-0) var(--space-4);
+    }
+    #outcomes button,.metric {
+      min-height:var(--control-sm);
+      display:inline-flex;
+      align-items:center;
+      gap:var(--space-1-5);
+      font-size:var(--text-sm);
+      padding:var(--space-1) var(--space-0-5);
+    }
+    #outcomes button:before,.chip:before {
+      content:'';
+      width:var(--space-1-5);
+      height:var(--space-1-5);
+      border-radius:var(--radius-full);
+      background:currentColor;
+      flex:none;
+    }
+    #outcomes button:hover,.text-action:hover {
+      text-decoration:underline;
+      text-underline-offset:4px;
+    }
+    .control {
+      display:grid;
+      font-size:var(--text-sm);
+      gap:var(--space-1);
+    }
+    .metric {
+      padding:var(--space-1) var(--space-2);
+    }
+    .chip {
+      display:inline-flex;
+      align-items:center;
+      gap:var(--space-2);
+      font-size:var(--text-sm);
+      font-weight:var(--weight-semibold);
+      line-height:var(--leading-snug);
+    }
+    .fail,.new,.persistent,.lost,.regressed,.error {
+      color:var(--bad);
+    }
+    .pass,.verified_fixed {
+      color:var(--good);
+    }
+    .insufficient_evidence,.not_comparable,.unverified,.gap {
+      color:var(--warn);
+    }
+    input,select,textarea,button,.release-actions summary {
+      font:inherit;
+      color:inherit;
+      background:var(--raised);
+      border:1px solid #39393d;
+      border-radius:var(--radius-lg);
+      min-height:var(--control-md);
+      padding:var(--space-1-5) var(--space-3);
+      min-width:0;
+      max-width:100%;
+      caret-color:var(--accent);
+    }
+    input,select,textarea {
+      width:100%;
+      font-weight:var(--weight-regular);
+      background:var(--sidebar);
+    }
+    input::placeholder,textarea::placeholder {
+      color:var(--muted);
+    }
+    label {
+      display:grid;
+      gap:var(--space-1-5);
+      font-size:var(--text-sm);
+      font-weight:var(--weight-semibold);
+      min-width:0;
+      max-width:100%;
+    }
+    button,.release-actions summary {
+      cursor:pointer;
+      font-weight:var(--weight-semibold);
+      text-align:left;
+      font-size:var(--text-sm);
+      overflow-wrap:anywhere;
+    }
+    button:hover,.release-actions summary:hover {
+      background:#29292d;
+    }
+    button[aria-pressed=true] {
+      border-color:#74747a;
+      background:#303035;
+    }
+    button:disabled {
+      opacity:.55;
+      cursor:default;
+    }
+    .primary {
+      min-height:var(--control-lg);
+      background:#ededee;
+      color:#171719;
+      border-color:transparent;
+      font-weight:var(--weight-bold);
+      padding-inline:var(--space-4);
+    }
+    .primary:hover {
+      background:#ffffff;
+    }
+    .text-action {
+      color:var(--accent);
+      padding:var(--space-1-5) var(--space-0);
+    }
+    :focus-visible {
+      outline:2px solid var(--accent);
+      outline-offset:3px;
+    }
+    .row,.run-actions,.page-tools {
+      align-items:end;
+    }
+    .page-tools,.run-actions {
+      margin-top:var(--space-3);
+    }
+    .filters label {
+      flex:1 1 130px;
+    }
+    .filters .search {
+      flex:1 0 100%;
+    }
+    .intake,.columns,#check-options,.workspace {
+      display:grid;
+      grid-template-columns:repeat(2,minmax(0,1fr));
+      gap:var(--space-4);
+    }
+    .workspace {
+      grid-template-columns:minmax(240px,1fr) minmax(0,2fr);
+      align-items:start;
+    }
+    #check-panel {
+      max-width:900px;
+      margin:var(--space-8) auto var(--space-0);
+      padding:var(--space-6);
+    }
+    #check-form input,#check-form select {
+      min-height:var(--control-lg);
+    }
+    #check-form .primary {
+      min-height:var(--control-lg);
+      justify-content:center;
+    }
+    .url-line {
+      display:grid;
+      grid-template-columns:minmax(0,1fr) auto;
+      gap:var(--space-2-5);
+    }
+    #check-panel .panel-heading h2 {
+      font-size:var(--text-base);
+    }
+    #check-form #request-scope {
+      font-size:var(--text-sm);
+      margin-top:var(--space-2-5);
+    }
+    #check-form #bundle-picker {
+      margin-top:var(--space-6);
+    }
+    #check-panel details {
+      padding:var(--space-3) var(--space-0) var(--space-0);
+    }
+    #check-panel summary {
+      font-weight:var(--weight-medium);
+      font-size:var(--text-sm);
+    }
+    #check-panel summary::marker {
+      color:var(--muted);
+    }
+    #check-panel input::file-selector-button {
+      margin-right:var(--space-2-5);
+      background:var(--raised);
+      border:1px solid var(--line);
+      border-radius:var(--radius-sm);
+      font:inherit;
+      padding:var(--space-0-5) var(--space-2);
+      color:var(--ink);
+      cursor:pointer;
+    }
+    #bundle-picker p {
+      margin-top:var(--space-2-5);
+    }
+    @media(max-width:480px){.url-line{grid-template-columns:minmax(0,1fr)}}
+    #check-options {
+      margin-top:var(--space-3);
+    }
+    #checks {
+      max-height:65vh;
+      overflow:auto;
+      padding:var(--space-1);
+    }
+    #checks button {
+      display:block;
+      width:100%;
+      margin:var(--space-1-5) var(--space-0);
+    }
+    .item-meta {
+      display:flex;
+      flex-wrap:wrap;
+      gap:var(--space-1-5) var(--space-3);
+      margin-top:var(--space-1);
+    }
+    details {
+      border-top:1px solid var(--line);
+      padding-top:var(--space-3);
+      margin-top:var(--space-3);
+    }
+    summary {
+      cursor:pointer;
+      font-weight:var(--weight-semibold);
+      overflow-wrap:anywhere;
+    }
+    details[open]>summary {
+      margin-bottom:var(--space-3);
+    }
+    #queue details>*+* {
+      margin:var(--space-2) var(--space-1-5) var(--space-0) var(--space-0);
+    }
+    #run-error,#message,#check-status {
+      padding:var(--space-2-5);
+      background:var(--paper);
+      border-radius:var(--radius-md);
+    }
+    #gate-wrap {
+      color:var(--muted);
+    }
+    pre,code,th,td {
+      overflow-wrap:anywhere;
+    }
+    pre {
+      white-space:pre-wrap;
+      background:var(--sidebar);
+      padding:var(--space-3);
+      border-radius:var(--radius-md);
+    }
+    #detail,#comparison,#coverage,#capture,#scope-rows,#deltas,#policy-results,#review,#gate,#unverified-history div,.slate {
+      overflow:auto;
+    }
+    table {
+      border-collapse:collapse;
+      width:100%;
+      font-size:var(--text-sm);
+    }
+    th,td {
+      text-align:left;
+      padding:var(--space-3) var(--space-4);
+      border-bottom:1px solid var(--line);
+      vertical-align:middle;
+    }
+    th {
+      color:var(--muted);
+      font-weight:var(--weight-medium);
+      font-size:var(--text-sm);
+      background:#1b1b1e;
+    }
+    tr:last-child td {
+      border-bottom:0;
+    }
+    td.changed {
+      background:#332b20;
+      color:var(--warn);
+    }
+    td.added {
+      background:#192e26;
+      color:var(--good);
+    }
+    td.removed {
+      background:#362021;
+      color:var(--bad);
+    }
+    @media(max-width:1060px){
+      #report-workspace {
+        grid-template-columns:180px minmax(0,1fr);
+      }
+      #sections {
+        padding-inline:var(--space-2);
+      }
+      .highlight {
+        grid-template-columns:126px 1fr 18px;
+        gap:var(--space-1) var(--space-3);
+      }
+      .highlight .note {
+        grid-column:2;
+      }
+      .highlight svg {
+        grid-column:3;
+        grid-row:1/3;
+      }
+    }
+    @media(max-width:820px){
+      #report-workspace {
+        display:block;
+      }
+      .bar {
+        padding:var(--space-0) var(--space-4);
+        gap:var(--space-1-5);
+      }
+      .bar nav {
+        margin-left:auto;
+        margin-right:var(--space-0);
+        gap:var(--space-0);
+      }
+      .bar nav button,.bar button {
+        padding-inline:var(--space-2);
+      }
+      #sections {
+        min-height:0;
+        border:0;
+      }
+
+      .content,#sections[hidden]+.content {
+        padding:var(--space-6) var(--space-4) var(--space-12);
+      }
+      .panel,.slate,#check-panel {
+        padding:var(--space-3);
+      }
+      .workspace,.columns,.intake,#check-options {
+        grid-template-columns:minmax(0,1fr);
+      }
+      #checks {
+        max-height:38vh;
+      }
+      #overview-coverage {
+        overflow:auto;
+      }
+      .release-actions details {
+        position:static;
+      }
+      .release-actions {
+        position:relative;
+      }
+      #history-search-form,#files {
+        right:auto;
+        left:0;
+      }
+      .highlight {
+        padding:var(--space-3);
+        grid-template-columns:1fr 18px;
+      }
+      .highlight .note {
+        grid-column:1;
+      }
+      .highlight svg {
+        grid-column:2;
+        grid-row:1/4;
+      }
+      th,td {
+        padding:var(--space-2-5) var(--space-2);
+      }
+      .overview-title {
+        gap:var(--space-0) var(--space-3);
+      }
+    }
+    @media(max-width:490px){
+      .bar {
+        height:auto;
+        min-height:var(--header-height);
+        flex-wrap:wrap;
+        padding:var(--space-2) var(--space-3);
+      }
+      .bar strong {
+        font-size:var(--text-base);
+      }
+      .bar svg {
+        width:21px;
+      }
+      .bar nav button,.bar button {
+        font-size:var(--text-xs);
+        padding:var(--space-2) var(--space-1-5);
+      }
+      #history-control,#report-history {
+        width:100%;
+        max-width:100%;
+      }
+      h1 {
+        font-size:var(--text-3xl);
+      }
+    }
+    #overview-coverage td button,#deltas td button,#scope-rows td button {
+      min-height:var(--control-sm);
+      background:none;
+      border:0;
+      color:var(--ink);
+      font-weight:var(--weight-medium);
+      padding:var(--space-0-5) var(--space-0);
+    }
+    #overview-coverage td button:hover,#deltas td button:hover,#scope-rows td button:hover {
+      color:var(--accent);
+      text-decoration:underline;
+      text-underline-offset:4px;
+    }
+    #overview-coverage td {
+      padding:var(--space-2-5) var(--space-1);
+    }
+    #overview-coverage td:nth-child(2) {
+      color:var(--muted);
+    }
+    #overview-coverage tr:has(button):hover {
+      background:var(--raised);
+    }
+    .highlight strong {
+      font-weight:var(--weight-semibold);
+    }
+    .highlight .note {
+      font-variant-numeric:tabular-nums;
+    }
+    .highlight .difference {
+      display:flex;
+      align-items:center;
+      gap:var(--space-2-5);
+      flex-wrap:wrap;
+    }
+    .difference b {
+      font-weight:var(--weight-semibold);
+      color:var(--ink);
+    }
+    .difference svg {
+      width:var(--icon-sm);
+      height:var(--icon-sm);
+    }
+    .primary {
+      display:inline-flex;
+      align-items:center;
+      gap:var(--space-2);
+    }
+    .primary svg {
+      width:var(--icon-sm);
+      height:var(--icon-sm);
+      stroke:currentColor;
+      stroke-width:1.8;
+      fill:none;
+    }
+    .release-actions summary {
+      list-style:none;
+      display:flex;
+      gap:var(--space-2);
+      align-items:center;
+    }
+    .release-actions summary::-webkit-details-marker {
+      display:none;
+    }
+    .release-actions summary:after {
+      content:"";
+      width:var(--space-1-5);
+      height:var(--space-1-5);
+      border:solid var(--muted);
+      border-width:0 1.5px 1.5px 0;
+      transform:translateY(-2px) rotate(45deg);
+    }
+    .release-actions details[open] summary:after {
+      transform:translateY(1px) rotate(225deg);
+    }
+    .release-actions details[open] summary {
+      background:var(--sidebar);
+    }
+    .release-actions details[open]>summary {
+      margin:var(--space-0);
+    }
+    #overview-coverage tr:focus-within {
+      background:var(--paper);
+    }
+    .content .row>*,.release-head>*,.release-actions>* {
+      min-width:0;
+      max-width:100%;
+    }
+    a {
+      color:var(--accent);
+      text-underline-offset:3px;
+    }
+    .bar nav button[aria-pressed=true] {
+      color:var(--ink);
+    }
+    #sections[hidden]+.content #check-panel {
+      margin-top:var(--space-6);
+    }
+    #overview-coverage [data-slot=table-container] {
+      overflow:visible;
+    }
+    #highlights button.highlight {
+      height:auto;
+      white-space:normal;
+      justify-items:start;
+    }
+    #highlights .chip {
+      background:none;
+      border:none;
+      padding:var(--space-0);
+      white-space:normal;
+    }
+    @media(max-width:820px){
+      #overview-coverage td {
+        padding:var(--space-2-5);
+      }
+      #overview-coverage table,#overview-coverage tbody {
+        display:block;
+      }
+      #overview-coverage thead {
+        display:none;
+      }
+      #overview-coverage tr {
+        display:grid;
+        grid-template-columns:1fr auto;
+        align-items:center;
+        border-bottom:1px solid var(--line);
+        padding:var(--space-2-5) var(--space-3);
+      }
+      #overview-coverage tr:last-child {
+        border:0;
+      }
+      #overview-coverage td {
+        border:0;
+        padding:var(--space-0);
+      }
+      #overview-coverage td:nth-child(2) {
+        grid-row:2;
+        font-size:var(--text-sm);
+      }
+      #overview-coverage td:last-child {
+        grid-column:2;
+        grid-row:1/3;
+        text-align:right;
+      }
+      #overview-coverage td:last-child .chip {
+        max-width:110px;
+      }
+      .highlight .note {
+        font-size:var(--text-sm);
+      }
+      .highlight svg {
+        align-self:center;
+      }
+      #sections button {
+        font-size:var(--text-sm);
+      }
+      #sections button:focus-visible {
+        outline-offset:-2px;
+      }
+    }
+    @media(max-width:490px){
+      #new-check svg {
+        display:none;
+      }
+      .bar nav {
+        gap:var(--space-0-5);
+      }
+      .bar {
+        gap:var(--space-1);
+      }
+      .bar nav button {
+        font-size:var(--text-xs);
+      }
+      #outcomes {
+        gap:var(--space-1) var(--space-3);
+      }
+    }
+    @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+    #sections #section-toggle {
+      display:none;
+    }
+    #section-options {
+      display:contents;
+    }
+    @media(max-width:820px){
+      #sections:not([hidden]) {
+        display:block;
+        overflow:visible;
+        padding:var(--space-2) var(--space-3);
+      }
+      #sections[hidden] {
+        display:none;
+      }
+      #sections #section-toggle {
+        display:flex;
+        width:100%;
+        justify-content:space-between;
+        align-items:center;
+        height:var(--control-lg);
+        padding:var(--space-0) var(--space-3);
+        background:var(--paper);
+        border:1px solid var(--line);
+        color:var(--ink);
+        border-radius:var(--radius-lg);
+      }
+      #section-toggle svg {
+        width:var(--icon-md);
+        height:var(--icon-md);
+      }
+      #section-toggle[aria-expanded=true] svg {
+        transform:rotate(180deg);
+      }
+      #section-options {
+        display:none;
+      }
+      #sections.menu-open #section-options {
+        display:grid;
+        grid-template-columns:1fr;
+        gap:var(--space-1-5);
+        padding-top:var(--space-2);
+      }
+      #sections #section-options button {
+        width:100%;
+        margin:var(--space-0);
+        min-width:0;
+        justify-content:flex-start;
+        padding:var(--space-0) var(--space-3);
+        height:var(--control-md);
+      }
+      #sections #section-options button[aria-pressed=true] {
+        background:#29292c;
+        color:#f4f4f5;
+      }
+      #sections button:focus-visible {
+        outline:2px solid var(--ink);
+        outline-offset:-2px;
+      }
+    }
+
+</style>
 </head>
 <body>
   <header>
     <div class="container bar">
       <svg width="26" height="30" viewBox="0 0 26 30" fill="none" aria-hidden="true">
-        <path d="M13 2 24 6v8c0 6-4.7 11-11 14C6.7 25 2 20 2 14V6l11-4Z" stroke="#8fbbf2" stroke-width="1.5"/>
-        <path d="m7.5 14.5 3.5 3.5 7.5-8" stroke="#f0f6ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M13 2 24 6v8c0 6-4.7 11-11 14C6.7 25 2 20 2 14V6l11-4Z" stroke="#dbdbde" stroke-width="1.5"/>
+        <path d="m7.5 14.5 3.5 3.5 7.5-8" stroke="#fafafa" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
       <strong>RustScope</strong>
       <nav aria-label="Workspace">
         <button type="button" id="checks-tab" aria-controls="report-workspace" aria-pressed="true">Workbench</button>
         <button type="button" id="projects-tab" aria-controls="project-workspace" aria-pressed="false">Projects</button>
       </nav>
+      <button id="new-check" type="button" class="primary">New check</button>
     </div>
   </header>
   <section id="project-workspace" hidden>
@@ -147,19 +966,52 @@
     </div>
     <iframe id="projects" title="RustScope projects"></iframe>
   </section>
-  <main class="container flow" id="report-workspace">
-    <section class="panel flow" id="check-panel" aria-labelledby="check-heading">
-      <div class="panel-heading"><h2 id="check-heading">Run a check</h2></div>
+  <main id="report-workspace">
+    <nav id="sections" aria-label="Report sections" hidden><button id="section-toggle" type="button" aria-expanded="false" aria-controls="section-options"><span>Overview</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div id="section-options"></div></nav>
+    <div class="content flow">
+    <section class="release-head" aria-label="Release">
+      <div><h1 id="title">Evidence workbench</h1><p class="muted" id="release">Open an evaluated result to review its evidence.</p></div>
+      <div class="release-actions">
+        <button type="button" id="save-report" hidden>Save to history</button>
+        <div id="history-control" hidden>
+          <label><span class="sr-only">Report history</span><select id="report-history"></select></label>
+          <div class="page-tools" id="history-pages" hidden><button id="history-previous" type="button">Previous</button><small id="history-count"></small><button id="history-next" type="button">Next</button></div>
+        </div>
+        <details id="history-search-picker" hidden>
+          <summary>Search history</summary>
+          <form class="panel flow" id="history-search-form">
+            <label>Search saved evidence<input id="history-search" type="search" placeholder="Check ID, name, or reference"></label>
+            <div class="row"><button type="submit">Search</button><button id="clear-history-search" type="button">Clear</button></div>
+          </form>
+        </details>
+        <details id="file-picker">
+          <summary>Open files</summary>
+          <form class="panel" id="files">
+            <label>Result file<input type="file" id="result-file" accept=".json,application/json" required></label>
+            <label>Baseline file · optional<input type="file" id="baseline-file" accept=".json,application/json"></label>
+            <button class="primary" type="submit">Open results</button>
+          </form>
+        </details>
+      </div>
+    </section>
+    <p id="run-error" class="error" role="status" hidden></p>
+    <p id="message" role="status" aria-live="polite" hidden></p>
+    <section class="panel row spread" id="migration" hidden><span>This browser has legacy review decisions for this report.</span><button id="migrate" type="button">Import browser reviews</button></section>
+    <button id="newer" hidden>New run available · open latest</button>
+    <section class="panel flow" id="check-panel" hidden aria-labelledby="check-heading">
+      <div class="panel-heading"><h2 id="check-heading">Website URL</h2></div>
       <form id="check-form" class="flow">
-        <div class="intake">
-          <label>Authorized HTTPS URL<input id="check-url" type="url" inputmode="url" placeholder="https://example.com/" autocomplete="off"></label>
-          <label>Sanitized evidence bundle<input id="check-bundle" type="file" accept=".json,application/json"></label>
-        </div>
-        <p class="muted">Use a URL, a bundle, or both. A URL check makes one HTTPS request. Application controls use evidence from the bundle.</p>
-        <div class="run-actions">
+        <div class="url-line">
+          <label><span class="sr-only">Authorized HTTPS URL</span><input id="check-url" type="url" inputmode="url" placeholder="https://example.com/" autocomplete="off" aria-describedby="request-scope"></label>
           <button type="submit" class="primary">Run check</button>
-          <p id="check-status" role="status" aria-live="polite" hidden></p>
         </div>
+        <p class="muted" id="request-scope">Use an HTTPS address you control. RustScope makes one request and never follows redirects.</p>
+        <p id="check-status" role="status" aria-live="polite" hidden></p>
+        <details id="bundle-picker">
+          <summary>Add application evidence</summary>
+          <label>Sanitized bundle<input id="check-bundle" type="file" accept=".json,application/json"></label>
+          <p class="muted">Include test results from this build, or leave the URL blank to work offline.</p>
+        </details>
         <details id="advanced">
           <summary>CI gate and review options</summary>
           <div id="check-options">
@@ -188,66 +1040,42 @@
         </form>
       </details>
     </section>
-    <section class="release-head" aria-label="Release">
-      <div><h1 id="title">Evidence workbench</h1><p class="muted" id="release">Open an evaluated result to review its evidence.</p></div>
-      <div class="release-actions">
-        <button type="button" id="save-report" hidden>Save to history</button>
-        <details id="advice-picker" hidden>
-          <summary>Local model review</summary>
-          <form class="panel flow" id="advice-form">
-            <label>Ollama model<input id="advice-model" autocomplete="off" required></label>
-            <button type="submit">Request advice</button>
-          </form>
-        </details>
-        <div id="history-control" hidden>
-          <label>Report history<select id="report-history"></select></label>
-          <div class="page-tools" id="history-pages" hidden><button id="history-previous" type="button">Previous</button><small id="history-count"></small><button id="history-next" type="button">Next</button></div>
+    <div id="workbench" hidden>
+      <section data-view="overview" id="overview">
+        <div class="row spread overview-title">
+          <h2 id="headline">Run overview</h2>
+          <button class="text-action" data-go="fixes">Review fixes</button>
         </div>
-        <details id="history-search-picker" hidden>
-          <summary>Search reports</summary>
-          <form class="panel flow" id="history-search-form">
-            <label>Search saved evidence<input id="history-search" type="search" placeholder="Check ID, name, or reference"></label>
-            <div class="row"><button type="submit">Search</button><button id="clear-history-search" type="button">Clear</button></div>
-          </form>
-        </details>
-        <details id="file-picker">
-          <summary>Open files</summary>
-          <form class="panel" id="files">
-            <label>Result file<input type="file" id="result-file" accept=".json,application/json" required></label>
-            <label>Baseline file · optional<input type="file" id="baseline-file" accept=".json,application/json"></label>
-            <button class="primary" type="submit">Open results</button>
-          </form>
-        </details>
-      </div>
-    </section>
-    <p id="run-error" class="error" role="status" hidden></p>
-    <p id="message" role="status" aria-live="polite" hidden></p>
-    <section class="panel row spread" id="migration" hidden><span>This browser has legacy review decisions for this report.</span><button id="migrate" type="button">Import browser reviews</button></section>
-    <div id="workbench" class="flow" hidden>
-      <section class="panel flow" aria-labelledby="summary-heading">
-        <div class="row spread panel-heading">
-          <div><h2 id="summary-heading">Release summary</h2><small id="coverage-count"></small></div>
-          <div class="row">
-            <label id="saved-baseline-control" hidden>Compare with<select id="saved-baseline"></select></label>
-            <button type="button" id="download-run">Download run JSON</button>
-          </div>
+        <div id="highlights"></div>
+        <p id="empty-changes" class="muted" hidden></p>
+        <button id="all-changes" class="text-action" data-go="findings" hidden>View all findings</button>
+        <div class="row spread overview-title">
+          <h2>Control coverage</h2>
+          <button class="text-action" data-go="coverage">View evidence requirements</button>
         </div>
-        <div class="metrics" id="metrics"></div>
-        <div id="gate"></div>
-        <div class="meta">
-          <details><summary>Coverage by category and rule</summary><div id="coverage"></div></details>
-          <details><summary>Evidence consistency and review</summary><div id="review"></div></details>
-          <details><summary>Capture metadata</summary><div id="capture"></div></details>
-          <details id="unverified-history" hidden><summary>Open history without current evidence</summary><div></div></details>
-        </div>
+        <div id="outcomes"></div>
+        <div id="overview-coverage"></div>
+        <details id="gate-wrap"><summary id="gate-status">CI gate</summary><div id="gate"></div></details>
+        <details id="unverified-history" hidden><summary>Open history without current evidence</summary><div></div></details>
       </section>
-      <section class="panel flow" aria-labelledby="controls-heading">
-        <div class="row spread panel-heading"><h2 id="controls-heading">Control coverage</h2><small>OWASP Top 10:2025</small></div>
-        <div class="controls" id="controls"></div>
+      <section class="flow" data-view="site">
+        <h2>HTTPS response</h2><div id="policy-results"></div>
+        <h3>Capture details</h3><div id="capture"></div>
       </section>
+      <section class="flow" data-view="coverage">
+        <div class="row spread"><h2>Coverage by evidence source</h2><small id="coverage-count"></small></div>
+        <div id="scope-rows"></div>
+        <details><summary>Category and rule totals</summary><div id="coverage"></div></details>
+      </section>
+      <section class="flow" data-view="timeline">
+        <h2>Timeline</h2><p class="muted">Saved runs for this project, environment and endpoint.</p>
+        <div id="timeline-list" aria-live="polite"></div>
+      </section>
+      <div class="flow" data-view="findings">
+        <details><summary>Filter by outcome or control</summary><div class="metrics" id="metrics"></div><div class="controls" id="controls"></div></details>
       <section class="panel flow" aria-labelledby="filters-heading">
-        <div class="row spread panel-heading"><h2 id="filters-heading">Filter checks</h2><button id="reset">Clear filters</button></div>
-        <div class="row">
+        <div class="row spread panel-heading"><h2 id="filters-heading">Findings</h2><button id="reset">Clear filters</button></div>
+        <div class="row filters">
           <label class="search">Search evidence<input type="search" id="search" placeholder="Check, evidence, reference, or note"></label>
           <label>Verdict<select id="verdict"></select></label>
           <label>Change<select id="change"></select></label>
@@ -262,14 +1090,38 @@
         <section class="panel flow" aria-labelledby="checks-heading">
           <div class="row spread panel-heading"><h2 id="checks-heading">Checks</h2><small id="count"></small></div>
           <div id="checks"></div>
-          <details><summary>Action queue</summary><div id="queue"></div></details>
-          <details><summary>Export filtered checks</summary><div class="row"><label>Format<select id="export-format"><option value="json">JSON</option><option value="csv">CSV</option><option value="markdown">Markdown</option><option value="html">HTML</option><option value="junit">JUnit</option></select></label><button type="button" id="export">Download</button></div></details>
+
           <details><summary>Bulk triage</summary><div id="bulk"></div></details>
         </section>
         <section class="panel flow" id="detail" aria-label="Selected check"></section>
       </div>
-      <section class="panel flow" aria-labelledby="comparison-heading">
-        <h2 id="comparison-heading">Compare records</h2>
+      </div>
+      <section class="flow" data-view="fixes"><h2>Fixes and evidence requests</h2>
+        <p class="muted">Open a task to see the affected checks, then repeat the check with fresh evidence.</p>
+        <div id="queue"></div></section>
+      <section class="flow" data-view="reports">
+        <h2>Reports</h2>
+        <h3>Full assessment</h3><p>Keep a copy you can reopen in RustScope.</p>
+        <button type="button" id="download-run">Download run JSON</button>
+        <h3>Filtered report</h3><div class="row"><span id="selection"></span><button data-go="findings">Edit filters</button></div>
+          <div class="row"><label>Format<select id="export-format"><option value="json">JSON</option><option value="csv">CSV</option><option value="markdown">Markdown</option><option value="html">HTML</option><option value="junit">JUnit</option></select></label><button type="button" id="export">Download</button></div>
+
+      </section>
+      <section class="flow" data-view="hardcore"><h2>HARDCORE review</h2>
+        <p>Use HARDCORE mode in a new check for consistency checks. An optional local Ollama model can explain the results. Advice cannot change verdicts or CI gates.</p>
+        <button id="start-hardcore">Set up a HARDCORE check</button>
+        <p id="advice-note">Save this run to request local advice.</p>
+        <details id="advice-picker" hidden>
+          <summary>Local model review</summary>
+          <form class="panel flow" id="advice-form">
+            <label>Ollama model<input id="advice-model" autocomplete="off" required></label>
+            <button type="submit">Request advice</button>
+          </form>
+        </details>
+        <div id="review"></div>
+      </section>
+      <section class="panel flow" data-view="compare" aria-labelledby="comparison-heading">
+        <div class="row spread"><h2 id="comparison-heading">Compare evidence</h2><label id="saved-baseline-control" hidden>Compare with<select id="saved-baseline"></select></label></div><div id="deltas"></div>
         <div class="columns">
           <label>Left record<select id="left-record"></select></label>
           <label>Right record<select id="right-record"></select></label>
@@ -277,12 +1129,14 @@
         <div id="comparison"></div>
       </section>
     </div>
+    </div>
   </main>
+  <script src="./workbench.js"></script>
   <script>
     'use strict';
     const byId = id => document.getElementById(id);
     const labels = {pass:'Passed', fail:'Failed', insufficient_evidence:'Not assessed',
-      new:'New failure', persistent:'Persistent', verified_fixed:'Verified fixed',
+      new:'New failure', persistent:'Still failing', verified_fixed:'Verified fixed',
       not_comparable:'Not comparable', unchanged:'Unchanged', regressed:'Regressed', unverified:'Unverified',
       edit_setting:'Edit setting', inspect_source:'Inspect source', collect_evidence:'Collect evidence',
       confirmed:'Confirmed', false_positive:'False positive', accepted_risk:'Accepted risk',
@@ -290,6 +1144,15 @@
       policy_satisfied:'The captured evidence satisfies policy.',
       policy_violation:'The captured evidence violates policy.',
       missing_capture:'No capture was recorded for this control.',
+      response_context_missing:'An older capture lacks response details. Repeat the check to establish a baseline.',
+      response_status_changed:'The HTTP status changed. Confirm the same page was returned.',
+      response_kind_changed:'The response type changed. Check that the same page was returned.',
+      fresh_evidence_required:'Repeat the check with fresh evidence.',
+      effective_policy_changed:'The checks used different policies.',
+      candidate_control_missing:'The current run lacks a matching control.',
+      candidate_insufficient_evidence:'The current run lacks fresh, complete evidence.',
+      endpoint_changed:'These captures cover different endpoints.',
+      rule_version_changed:'The rule changed between these runs.',
       stale_capture:'The available capture is from a different build or revision.',
       ambiguous_capture:'The available captures do not identify one current record.',
       incomplete_or_unsupported_capture:'The current capture is incomplete or uses an unsupported format.',
@@ -365,6 +1228,154 @@
     function options(node, values, all) {
       node.replaceChildren(...(all ? [option('', all)] : []), ...values.map(value => option(value)));
     }
+    const pages = [
+      ['overview','Overview','M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v6H3zM14 15h7v6h-7z'],
+      ['site','Site','M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M3 12h18M12 3q-8 9 0 18 8-9 0-18'],
+      ['findings','Findings','M18 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M16 16l5 5M11 7v3m0 3v.2'],
+      ['fixes','Fixes','M14 5a5 5 0 0 0-3 6l-8 8 2 2 8-8a5 5 0 0 0 7-6l-4 4-3-3 4-4z'],
+      ['compare','Compare','M8 4v16m8-16v16M3 8h10l-3-3m11 11H11l3 3'],
+      ['timeline','Timeline','M3 5v5h5M4 10a8.5 8.5 0 1 1 1 7M12 7v5l3 2'],
+      ['coverage','Coverage','M12 3l8 3v5q0 6-8 10-8-4-8-10V6zM8 12l3 3 5-6'],
+      ['reports','Reports','M5 3h10l4 4v14H5zM14 3v6h5M9 13h6m-6 4h6'],
+      ['hardcore','HARDCORE','M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z'],
+    ];
+    function icon(path) {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+      svg.setAttribute('viewBox','0 0 24 24');
+      svg.setAttribute('aria-hidden','true');
+      const line = document.createElementNS(svg.namespaceURI,'path');
+      line.setAttribute('d',path);
+      svg.append(line);
+      return svg;
+    }
+    for (const [key, name, path] of pages) {
+      const node = button(name, () => go(key));
+      node.prepend(icon(path));
+      node.dataset.page = key;
+      byId('section-options').append(node);
+    }
+    function closeSectionMenu() {
+      byId('section-toggle').setAttribute('aria-expanded','false');
+      byId('sections').classList.remove('menu-open');
+    }
+    byId('section-toggle').addEventListener('click', () => {
+      const open = byId('section-toggle').getAttribute('aria-expanded') !== 'true';
+      if (!open) closeSectionMenu();
+      else {
+        byId('section-toggle').setAttribute('aria-expanded','true');
+        byId('sections').classList.add('menu-open');
+      }
+    });
+    byId('sections').addEventListener('keydown', event => {
+      if (event.key === 'Escape' && byId('sections').classList.contains('menu-open')) {
+        closeSectionMenu();
+        byId('section-toggle').focus();
+      }
+    });
+    function go(key, focus = true) {
+      if (!ui.data) key = 'check';
+      ui.page = key;
+      closeSectionMenu();
+      byId('section-toggle').querySelector('span').textContent = pages.find(([id]) => id === key)?.[1] || 'Overview';
+      for (const node of byId('section-options').children)
+        node.setAttribute('aria-pressed',String(key === node.dataset.page));
+      for (const node of document.querySelectorAll('[data-view]')) node.hidden = node.dataset.view !== key;
+      byId('check-panel').hidden = key !== 'check';
+      byId('new-check').hidden = !ui.data || !byId('project-workspace').hidden;
+      if (key === 'check' && !ui.data) byId('check-heading').textContent = 'Website URL';
+      else if (key === 'check') byId('check-heading').textContent = 'Check another URL';
+      byId('new-check').textContent = key === 'check' ? 'Back to report' : 'New check';
+      if (key !== 'check') byId('new-check').prepend(icon('M12 5v14M5 12h14'));
+      byId('sections').hidden = !ui.data;
+      if (key === 'timeline') renderTimeline();
+
+      if (key === 'reports') byId('selection').textContent = ui.filtered.length + ' of ' + ui.items.length + ' checks selected';
+      if (focus) {
+        const target = key === 'check' ? byId('check-url') : document.querySelector('[data-view]:not([hidden])');
+        if (target) {
+          target.tabIndex = key === 'check' ? 0 : -1;
+          target.focus({preventScroll:true});
+          window.scrollTo(0,0);
+        }
+      }
+    }
+    function openFinding(id) {
+      ui.compareManually = false;
+      reset();
+      ui.selected = id;
+      refresh();
+      go('findings',false);
+      byId('detail').tabIndex = -1;
+      byId('detail').focus();
+    }
+    byId('new-check').onclick = () => go(ui.page === 'check' ? 'overview' : 'check');
+    byId('start-hardcore').onclick = () => {
+      go('check');
+      byId('advanced').open = true;
+      byId('check-mode').value = 'hardcore';
+    };
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return;
+      const picker = document.querySelector('.release-actions details[open]');
+      if (picker) {
+        picker.open = false;
+        picker.querySelector('summary').focus();
+      } else if (ui.page === 'check' && ui.data) go('overview');
+    });
+    document.addEventListener('click', event => {
+      for (const picker of document.querySelectorAll('.release-actions details[open]'))
+        if (!picker.contains(event.target)) picker.open = false;
+    });
+    byId('newer').onclick = () => openReport('');
+    for (const node of document.querySelectorAll('[data-go]')) node.onclick = () => go(node.dataset.go);
+    function overview(data) {
+      const changed = ui.items.filter(i => i.missing || i.check.verdict !== 'pass' ||
+        (i.change && i.change.status !== 'unchanged'));
+      const rank = i => i.missing ? 1 : ['fail','insufficient_evidence','pass'].indexOf(i.check.verdict);
+      changed.sort((a,b) => rank(a)-rank(b));
+      byId('headline').textContent = data.diff ? 'Changes since ' +
+        (data.baseline.environment === 'url' ? 'capture ' : 'build ') + recordBuild(data.baseline) : 'Needs attention';
+      const box = byId('highlights');
+      box.replaceChildren();
+      if (!changed.length) box.append(el('p',ui.items.length ? 'No open issues in the evaluated checks.' : 'No checks were evaluated.'));
+      for (const {id,check,change,missing} of changed.slice(0,5)) {
+        const state = change?.trend === 'regression' ? 'regressed' :
+          (change && change.status !== 'unchanged' ? change.status : check.verdict);
+        const row = button('',()=>openFinding(id),{className:'highlight'});
+        const title = el('span');
+        const name = controlDefinition(check.rule_id)?.[0] || check.rule_id;
+        title.append(el('strong',name),el('small',check.rule_id + (check.resource.startsWith('endpoint-') ? '' : ' · '+check.resource)));
+        const d = change?.delta;
+        const note = el('span', missing ? 'No matching record in this run.' :
+          state === 'not_comparable' && change.reason !== 'candidate_insufficient_evidence'
+            ? label(change.reason) : label(check.reason), {className:'note'});
+        if (state !== 'not_comparable' && d && d.before !== d.after) {
+          const value = n => d.unit === 'seconds' && n === 31536000 ? '1 year' :
+            Number(n).toLocaleString()+' '+d.unit;
+          note.classList.add('difference');
+          note.replaceChildren(el('span',value(d.before)), icon('M3 12h17m-7-7 7 7-7 7'), el('b',value(d.after)));
+        }
+        row.append(chip(state),title,note,icon('M9 6l6 6-6 6'));
+        box.append(row);
+      }
+      if (changed.length > 5) box.append(button('View all findings',()=>go('findings'),{className:'text-action'}));
+      const outcomes = byId('outcomes');
+      outcomes.replaceChildren();
+      const totals = data.result.coverage?.total || {};
+      for (const key of ['pass','fail','insufficient_evidence']) {
+        const link = button((totals[key] || 0)+' '+label(key).toLowerCase(),()=>{
+          reset(); byId('verdict').value = key; refresh(); go('findings');
+        },{className:key});
+        outcomes.append(link);
+      }
+      byId('gate-wrap').hidden = !data.result.gate?.fail_on;
+      byId('gate-status').textContent = data.result.gate?.triggered ? 'CI gate blocked' : 'CI gate passed';
+      byId('advice-note').hidden = !!data.id;
+      renderScope(data);
+      renderSite(data);
+      renderDeltas(data);
+    }
+    /* VIZ_PAGES */
     function notify(message, error = false) {
       const node = byId('message');
       node.hidden = !message;
@@ -497,9 +1508,9 @@
       const status = result.source?.status_code;
       byId('release').textContent = [
         fromUrl ? 'HTTPS observation' : result.environment,
-        fromUrl && !result.source.origin ? `Capture ${recordBuild(result)}` : `Build ${recordBuild(result)}`,
+        fromUrl && result.environment === 'url' ? `Capture ${recordBuild(result)}` : `Build ${recordBuild(result)}`,
         fromUrl ? (status == null ? 'No HTTP response' : `HTTP ${status}`) : `Revision ${result.revision}`,
-        baseline && `Baseline ${recordBuild(baseline)}`,
+        !fromUrl && baseline && `Baseline ${recordBuild(baseline)}`,
       ].filter(Boolean).join('  /  ');
       byId('workbench').hidden = false;
       byId('change').disabled = !baseline;
@@ -516,6 +1527,8 @@
       }
       else reset();
       release(false);
+      overview(data);
+      go(preserve ? ui.page || "overview" : "overview", false);
       byId('save-report').hidden = Boolean(data.id);
       byId('advice-picker').hidden = !data.id;
       byId('migration').hidden = !data.id || !Object.entries(legacyReviews()).some(([key, entries]) => {
@@ -620,7 +1633,7 @@
         ['Request',source?.method], ['HTTP version',source?.http_version], ['HTTP status',source?.status_code],
         ['Elapsed (ms)',source?.elapsed_ms], ['Captured at',captureTime], ['Certificate trust',source?.trust],
         ['Certificate SHA-256',source?.leaf_sha256],
-        ['Build',result.build_id], ['Revision',result.revision]];
+        [result.environment === 'url' ? 'Capture' : 'Build',result.build_id], ['Revision',result.environment === 'url' ? null : result.revision]];
       byId('capture').replaceChildren(table(['Field','Value'], metadata.filter(([,value]) => value != null)));
       const prior = Object.entries(obj(ui.data.lifecycle)).filter(([id, entry]) =>
         entry.status === 'unverified' && !ui.items.some(item => item.id === id));
@@ -801,7 +1814,11 @@
         const block = el('details');
         block.append(el('summary', `${label(action.action)} · ${action.setting_id || action.artifact || action.check_ids?.[0] || 'Evidence'}`),
           el('p', action.change), button('Copy Markdown ticket', () => copy(actionMarkdown(action))));
+        for (const key of ["basis","expected","verification","example"]) {
+          if (action[key]) block.append(el("p", key[0].toUpperCase()+key.slice(1)+" · "+show(action[key])));
+        }
         array(action.check_ids).forEach(id => block.append(button(id, () => {
+          go("findings",false); reset();
           ui.selected = id;
           refresh();
           const detailNode = byId('detail');
@@ -1026,6 +2043,7 @@
       if (updateHistory && !ui.historySearch && data.total != null) ui.total = data.total;
       if (data.version != null) ui.version = data.version;
       ui.report = report;
+      if (!preserve) byId('newer').hidden = true;
       if (data.result) load(data, preserve);
       else {
         ui.data = null;
@@ -1033,8 +2051,9 @@
         byId('save-report').hidden = true;
         byId('advice-picker').hidden = true;
         byId('migration').hidden = true;
-        byId('title').textContent = 'Evidence workbench';
-        byId('release').textContent = 'Run a check or open saved results to review the evidence.';
+        go('check',false);
+        byId('title').textContent = 'Start a review';
+        byId('release').textContent = 'Run a check or open a saved assessment.';
       }
       if (!report) setRunError(data.error);
       else setRunError(null);
@@ -1101,7 +2120,20 @@
           historyOptions();
         } else if (report !== 'files') {
           const focusedCheck = document.activeElement?.dataset.check;
-          present(data, report, true);
+          if (ui.data?.id && data.id && ui.data.id !== data.id) {
+            byId('newer').hidden = false;
+            ui.history = array(data.history);
+            ui.version = version;
+            ui.total = data.total;
+            ui.report = 'run:'+ui.data.id;
+            historyOptions();
+            return;
+          }
+          if (!ui.data && data.result && (byId('check-url').value || byId('check-bundle').files.length)) {
+            byId('newer').hidden = false;
+            return;
+          }
+          present(data, report, !!ui.data);
           if (focusedCheck) [...byId('checks').querySelectorAll('[data-check]')]
             .find(node => node.dataset.check === focusedCheck)?.focus({preventScroll:true});
         }
@@ -1159,10 +2191,9 @@
         present(data, '');
         if (data.result && upload.files[0] === file) upload.value = '';
         const message = data.error || (data.result?.gate?.triggered ? 'Check complete. CI gate blocked.' : 'Check complete.');
-        status('check-status', message, Boolean(data.error));
+        if (data.result) { byId('check-url').value = ''; notify(message, Boolean(data.error)); }
+        status('check-status', data.result ? '' : message, Boolean(data.error));
       } catch (error) {
-        ui.baselineId = '';
-        present({}, '');
         throw error;
       }
     }
@@ -1178,6 +2209,7 @@
       byId('project-workspace').hidden = !projects;
       byId('checks-tab').setAttribute('aria-pressed',String(!projects));
       byId('projects-tab').setAttribute('aria-pressed',String(projects));
+      byId('new-check').hidden = projects || !ui.data;
       if (projects) {
         const frame = byId('projects');
         if (frame.hasAttribute('src')) frame.contentWindow?.postMessage('refresh-projects', location.origin);
@@ -1254,6 +2286,9 @@
       byId('advice-picker').open = false;
       notify(`Local model review · ${label(data.result?.review?.status || 'unavailable')}`);
     });
+    byId('check-bundle').onchange = () => {
+      if (byId('check-bundle').files.length) byId('bundle-picker').open = true;
+    };
     submit('check-form',runCheck,'check-status');
     submit('bundle-form',assembleBundle,'bundle-status');
     submit('history-search-form', async () => {
