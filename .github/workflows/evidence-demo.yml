@@ -2,10 +2,11 @@ name: Evidence demo
 
 on:
   push:
-    branches: ['codex/rustscope-evidence-engine']
+    branches: ['codex/rustscope-evidence-engine', 'codex/rustscope-2']
   pull_request:
     paths:
       - 'src/**'
+      - 'ui/**'
       - 'migrations/**'
       - 'examples/demo-app/**'
       - 'examples/release-*.json'
@@ -23,6 +24,27 @@ permissions:
   contents: read
 
 jobs:
+  ui-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Install and build UI
+        working-directory: ui
+        run: |
+          npm ci
+          npm run check:design
+          npm run build
+      - name: Verify checked-in UI assets
+        run: |
+          git diff --exit-code -- ui/dist
+          test -z "$(git ls-files --others --exclude-standard -- ui/dist)"
+
   loopback:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -48,6 +70,8 @@ jobs:
           python3 tests/web.py
       - name: Check both releases and verify their comparison
         run: python3 examples/demo-app/run.py
+      - name: Publish build comparison in the job summary
+        run: cat target/evidence-demo/summary.md >> "$GITHUB_STEP_SUMMARY"
       - name: Upload release evidence and test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -56,4 +80,5 @@ jobs:
           path: |
             target/evidence-demo/*.json
             target/evidence-demo/*.xml
+            target/evidence-demo/summary.md
           if-no-files-found: warn

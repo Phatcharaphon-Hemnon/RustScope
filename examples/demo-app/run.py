@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Capture two successive releases of the same loopback demo site."""
 
+from __future__ import annotations
+
 import argparse
 import http.client
 import http.server
@@ -59,6 +61,7 @@ def test_pki(directory):
 
 class Relay(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        self.server.requests += 1
         if self.path != "/":
             self.send_error(404)
             return
@@ -67,6 +70,10 @@ class Relay(http.server.BaseHTTPRequestHandler):
             upstream.request("GET", "/")
             response = upstream.getresponse()
             body = response.read()
+            if response.getheader("x-rustscope-demo-build") != str(self.server.build):
+                self.server.identity_mismatch = True
+                self.send_error(502)
+                return
             self.send_response(response.status)
             for name, value in response.getheaders():
                 if name.lower() in {
@@ -90,6 +97,8 @@ def https_server(directory):
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(directory / "server.pem", directory / "server.key")
     with http.server.ThreadingHTTPServer((HOST, 0), Relay) as server:
+        server.requests = 0
+        server.identity_mismatch = False
         server.socket = context.wrap_socket(server.socket, server_side=True)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -101,10 +110,8 @@ def https_server(directory):
 
 
 @contextmanager
-def app_server(binary, build, bundle, previous=None):
+def app_server(binary, build, bundle):
     args = [binary, str(build), bundle]
-    if previous is not None:
-        args.append(previous)
     with subprocess.Popen(args, stdout=subprocess.PIPE, text=True) as process:
         ready = queue.Queue(maxsize=1)
         reader = threading.Thread(target=lambda: ready.put(process.stdout.readline()))
@@ -144,6 +151,47 @@ def require_equal(observed, expected, detail):
         raise RuntimeError(f"{detail}: expected {expected!r}, got {observed!r}")
 
 
+def read_build(bundle: Path, build: int) -> dict:
+    data = json.loads(bundle.read_text(encoding="utf-8"))
+    expected = {
+        "schema_version": 1, "project": "Orders demo", "environment": "loopback",
+        "revision": f"evidence-demo-{build}", "build_id": str(build),
+    }
+    for field, value in expected.items():
+        if data.get(field) != value:
+            raise ValueError(f"Build {build} manifest has a mismatched {field}")
+    return data
+
+
+def collect_build(output: Path, build: int, previous: Path | None, bundle: Path) -> Path:
+    data = read_build(bundle, build)
+    control_keys = {(item["rule_id"], item["resource"]) for item in data["controls"]}
+    observations = {}
+    for item in data["observations"]:
+        key = (item["rule_id"], item["resource"])
+        if key not in control_keys or key in observations:
+            raise ValueError(f"Build {build} contains ambiguous or undeclared evidence")
+        observations[key] = item
+    if previous is not None:
+        # Reproduce a CI retry that selects the prior build's audit export.
+        prior = read_build(previous, build - 1)
+        key = ("A09-01", "orders-sign-in")
+        if key in control_keys:
+            observations.pop(key, None)
+            audit = next(
+                (item for item in prior["observations"]
+                 if (item["rule_id"], item["resource"]) == key),
+                None,
+            )
+            if audit is not None:
+                observations[key] = audit
+    # Preserve source identities. The Rust evaluator labels records from another build stale.
+    data["observations"] = list(observations.values())
+    path = output / f"build-{build}-bundle.json"
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
 def run(output, target):
     binary = target / f"rustscope{SUFFIX}"
     app = target / "examples" / f"demo-app{SUFFIX}"
@@ -156,25 +204,29 @@ def run(output, target):
     output.mkdir(parents=True, exist_ok=True)
     before = output / "before.json"
     after = output / "after.json"
-    baseline_bundle = output / "build-41-bundle.json"
     env = {**os.environ, "RUSTSCOPE_STATE": str(output / "state")}
+    reports = []
     with tempfile.TemporaryDirectory(prefix="rustscope-demo-") as temp:
         directory = Path(temp)
         env["RUSTSCOPE_TEST_CA_PEM"] = str(test_pki(directory))
         with https_server(directory) as server:
             url = f"https://{HOST}:{server.server_port}/"
-            for build, bundle, previous, result in [
-                (41, baseline_bundle, None, before),
-                (42, output / "build-42-bundle.json", baseline_bundle, after),
-            ]:
-                with app_server(app, build, bundle, previous) as backend_port:
+            previous = None
+            for build, result in [(41, before), (42, after)]:
+                generated = directory / f"app-{build}.json"
+                with app_server(app, build, generated) as backend_port:
+                    bundle = collect_build(output, build, previous, generated)
                     server.backend_port = backend_port
+                    server.build = build
+                    requests = server.requests
                     report = rustscope_json(
                         binary,
                         ["check", url, "--bundle", bundle, "--format", "json",
                          "--fail-on", "incomplete", "--junit", output / f"build-{build}.xml"],
                         result, env, expected_code=1,
                     )
+                    require_equal(server.requests - requests, 1, f"Build {build} HTTPS GET count")
+                    require_equal(server.identity_mismatch, False, "Response deployment identity")
                     require_equal(report["build_id"], str(build), "Result build")
                     by_rule = {item["id"].split("/")[0]: item["verdict"] for item in report["checks"]}
                     for rule in ("A01-01", "A05-01"):
@@ -184,6 +236,8 @@ def run(output, target):
                         "fail" if build == 41 else "insufficient_evidence",
                         f"Build {build} A09-01",
                     )
+                    previous = bundle
+                    reports.append(report)
     diff = rustscope_json(
         binary, ["diff", before, after, "--format", "json"], output / "diff.json", env
     )
@@ -196,6 +250,18 @@ def run(output, target):
     rustscope_json(
         binary, ["next", after, "--format", "json"], output / "next.json", env
     )
+    summary = ["# RustScope evidence demo", ""]
+    for report in reports:
+        build = report["build_id"]
+        summary.extend([f"## Build {build}", "", f"- CI gate: exit 1.", ""])
+        for item in report["checks"]:
+            verdict = "Not assessed" if item["verdict"] == "insufficient_evidence" else item["verdict"]
+            summary.append(f"- `{item['rule_id']}` — {verdict} (`{item['reason']}`).")
+        summary.append("")
+    summary.extend(["## Comparison", ""])
+    for rule in ("A02-02", "A07-URL", "A09-01"):
+        summary.append(f"- `{rule}` — `{by_rule[rule]['status']}`.")
+    (output / "summary.md").write_text("\n".join(summary) + "\n", encoding="utf-8")
     print(f"Saved reports and JUnit XML to {output}")
 
 

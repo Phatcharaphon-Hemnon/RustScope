@@ -52,6 +52,8 @@ Compare builds 41 and 42. Look for three outcomes in build 42.
 - **Still failing** — a cookie still lacks `Secure`.
 - **Not assessed** — the audit evidence comes from build 41, so the comparison marks it `not_comparable`.
 
+The runner saves both reports, the comparison, next actions, JUnit XML, and a short build summary under `target/evidence-demo`. The [CI recipe](docs/DEVELOPMENT.md#run-the-two-build-demo) shows how to collect evidence from your own application tests.
+
 ## Guides
 
 - [Run checks and compare builds](docs/CHECKS.md) covers evidence, privacy, exports, and CI.

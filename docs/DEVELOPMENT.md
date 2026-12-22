@@ -11,9 +11,26 @@ cargo build --locked --bin rustscope --example demo-app
 cargo test --locked
 ```
 
+## Build the workbench UI
+
+The UI source lives in `ui/`. Rust embeds the checked-in `ui/dist` assets at
+compile time. Node.js is needed only when rebuilding the UI, and is not required
+to run RustScope. Use Node.js 22 to match CI.
+
+```sh
+cd ui
+npm ci
+npm run build
+cd ..
+git diff -- ui/dist
+```
+
+Commit the generated assets alongside UI source and lockfile changes. The
+Evidence demo workflow rebuilds them on Linux and checks for differences.
+
 ## Reproduce the Linux integration tests
 
-The [Evidence demo workflow](../.github/workflows/evidence-demo.yml) runs on Ubuntu for pushes to `codex/rustscope-evidence-engine`, pull requests that touch the listed paths, and manual runs. The integration tests use temporary state and loopback fixtures. The CLI test needs a pseudoterminal.
+The [Evidence demo workflow](../.github/workflows/evidence-demo.yml) runs on Ubuntu for pushes to `codex/rustscope-evidence-engine` and `codex/rustscope-2`, pull requests that touch the listed paths, and manual runs. The integration tests use temporary state and loopback fixtures. The CLI test needs a pseudoterminal.
 
 ```sh
 python3 tests/url_check.py
@@ -33,7 +50,13 @@ python3 examples/demo-app/run.py
 | Project roles, sign-in, or assessment imports | `project_parity.py` |
 | Terminal prompts or background jobs | `cli.py` and `web.py` |
 
-The [demo runner](../examples/demo-app/run.py) saves JSON reports, test bundles, a comparison, and JUnit XML in `target/evidence-demo`. CI uploads the JSON and XML as the `evidence-demo` artifact. [Open the comparison](../README.md#try-all-six-checks-locally) or browse the demo’s isolated history in PowerShell.
+## Run the two-build demo
+
+The [demo runner](../examples/demo-app/run.py) saves `before.json`, `after.json`, `diff.json`, `next.json`, build bundles, per-build JUnit XML, and `summary.md` in `target/evidence-demo`. CI uploads these files as the `evidence-demo` artifact and includes the summary in the workflow run. The comparison verifies the HSTS change, keeps the cookie flag failure open, and records the reused build 41 audit export as **Not assessed** in build 42. Both builds trigger the incomplete gate.
+
+For another application, declare controls and job names in a v1 manifest before those jobs run. Match the project, environment, revision, and build to the deployment under test before combining the artifacts. Export a sanitized authorization assertion for the named role and route, binding evidence from the actual SQLx call site if applicable, and a sign-in test with its correlated audit window. Retain declared controls when a job produces no records. Preserve each record's original build and revision so RustScope can identify stale captures. URL-only checks work independently of this collection. [Bundle fields and supported controls](CHECKS.md)
+
+Run `rustscope diff target/evidence-demo/before.json target/evidence-demo/after.json` in the terminal, or [open the comparison in the workbench](../README.md#try-all-six-checks-locally). To browse the demo’s isolated history in PowerShell, use the following commands.
 
 ```powershell
 $env:RUSTSCOPE_STATE = "$PWD/target/evidence-demo/state"
@@ -44,7 +67,7 @@ Use a fresh terminal afterward to return to your regular state directory.
 
 ## Exercise the browser
 
-The optional [browser test](../tests/workbench_browser.cjs) needs Node.js, `playwright-core`, and Chromium. Set `CHROMIUM_PATH` to the executable. If Node can’t resolve `playwright-core`, set `PLAYWRIGHT_PATH` to the module’s absolute path.
+The optional [browser test](../tests/workbench_browser.cjs) needs Node.js, `playwright-core`, Chromium, and OpenSSL on `PATH` to create the loopback TLS fixture. Set `CHROMIUM_PATH` to the browser executable. If Node can’t resolve `playwright-core`, set `PLAYWRIGHT_PATH` to the module’s absolute path.
 
 ```sh
 node tests/workbench_browser.cjs
