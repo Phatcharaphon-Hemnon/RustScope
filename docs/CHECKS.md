@@ -19,7 +19,22 @@ RustScope makes one GET with a 15-second timeout. It skips redirects and retries
 | A02 Strict Transport Security (HSTS) | `max-age` is at least 31,536,000 seconds | A response without HSTS fails. No response leaves the check unassessed |
 | A07 Cookies | Every cookie set in this response has `Secure` | No cookies means **Not assessed** |
 
-The report also records whether five other headers appear and counts cookies with `HttpOnly` or an explicit `SameSite`. These details describe only this response. A passing cookie check says nothing about cookies set on another page.
+The capture records the exact response status, a coarse media kind, and whether the server sent a redirect or an error. Only the returned headers inform media classification. If the HTTPS connection exposes a parseable leaf certificate, the capture includes its expiry as a Unix timestamp in seconds and the number of whole days remaining. The advisory appears below 30 days. Missing metadata reads as unknown. The negotiated certificate validation verdict is independent of the expiry advisory.
+
+The report also includes sanitized response policy facts. `absent` means the response lacked that field, and `unavailable` means there was no validated response. `malformed` and `conflicting` record ambiguity in the observed syntax. `observed` records recognizable values. These policy facts supplement the existing HSTS, certificate validation and Secure cookie checks.
+
+| Policy | Facts and limits |
+| --- | --- |
+| HSTS | Lifetime in seconds and separate `includeSubDomains` and `preload` flags. The preload flag records a token in the header. |
+| CSP | Counts of recognizable enforcement and report-only policies, with separate allowlisted directive names. Source text and effective browser policy are outside this observation. |
+| Framing | A recognizable `X-Frame-Options` value and separate enforcement and report-only `frame-ancestors` presence. |
+| Content types | Whether the returned field contains the recognized `nosniff` token. |
+| Permissions | Whether `Permissions-Policy` appears. |
+| Referrer | The last recognized referrer policy token, including in a fallback list. |
+| Cache | Recognized flag directives and numeric `max-age` and `s-maxage`. A recognized field-list qualifier records only its presence. Effective caching depends on the client and deployment. |
+| Cookies | Total `Set-Cookie` fields and counts of Secure, HttpOnly, explicit SameSite, SameSite=None without Secure, and unreadable fields. Unreadable fields cannot contribute known flags. With no cookies, the control is **Not assessed**. |
+
+The capture retains these facts for the returned response. Raw paths, queries, response bodies, header values, and cookie identifiers and values stay out of saved URL checks.
 
 The saved URL observation includes the origin, a hashed endpoint identifier, status, time, and the check results. It omits the body, literal path, query, cookie names, and cookie values. A transport error leaves earlier reports available.
 
@@ -106,9 +121,9 @@ Use `--fail-on fail` to block failures. Use `--fail-on incomplete` to also block
 rustscope check --bundle build.json --mode hardcore --local-model MODEL --format json
 ```
 
-HARDCORE checks for stale or missing captures and conflicting HSTS configuration. Omit `--local-model` to run without AI. For advice, replace `MODEL` with an installed Ollama model ID. RustScope sends indexed rule summaries and remediation text to `http://127.0.0.1:11434` by default. Set `RUSTSCOPE_OLLAMA_URL` to another numeric loopback URL if needed.
+HARDCORE checks for stale or missing captures and conflicting HSTS configuration. Omit `--local-model` to run those checks without contacting a model. For advice, replace `MODEL` with an installed Ollama model ID. RustScope sends indexed rule summaries, known reason codes, generic remediation, and compatible comparison labels to `http://127.0.0.1:11434` by default. The resource names, origins, raw evidence, observations, and imported prose stay in RustScope. Set `RUSTSCOPE_OLLAMA_URL` to another numeric loopback URL if needed.
 
-If advice is invalid or unavailable, `review.status` becomes `unavailable`. Rust determines the verdicts and CI exit code.
+Model advice has a five-second deadline. Invalid replies and timeouts set `review.status` to `unavailable`. The report links any advice to the corresponding check IDs. Rust determines verdicts, comparisons, suggested actions, and CI exit codes from the evidence.
 
 ## Coverage limits
 

@@ -3,10 +3,12 @@
 import json
 import os
 import ssl
+import sqlite3
 import subprocess
 import tempfile
 import threading
 import urllib.request
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -17,13 +19,91 @@ class Website(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.server.visits.append(self.path)
-        self.send_response(302)
-        self.send_header("Location", "/never-follow")
-        self.send_header("Strict-Transport-Security", "max-age=60")
-        self.send_header("Set-Cookie", "private_name=private_value; Secure; HttpOnly; SameSite=Lax")
-        self.send_header("X-Private", "sensitive_metadata")
+        status, headers = self.server.response
+        self.send_response(status)
+        for name, value in headers:
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(b"secret_body")
+
+
+class FixtureServer(HTTPServer):
+    def get_request(self):
+        socket, address = self.socket.accept()
+        self.connections += 1
+        try:
+            return self.tls.wrap_socket(socket, server_side=True), address
+        except OSError:
+            socket.close()
+            raise
+
+
+def capture(command, env):
+    run = subprocess.run(command, capture_output=True, timeout=15, env=env, check=True)
+    return json.loads(run.stdout), run.stdout + run.stderr
+
+
+def test_response_context(server, command, env, redirect_report):
+    context = redirect_report["source"]["context"]
+    assert (context["status"], context["kind"]) == (302, "redirect")
+    assert context["certificate"]["advisory"] == "expiring_soon"
+    assert context["certificate"]["days_remaining"] in (28, 29)
+    text = b""
+    for status, media, kind, media_kind in (
+        (200, "Text/HTML; charset=UTF-8", "html", "html"),
+        (200, "application/problem+json", "json", "json"),
+        (401, "text/html", "error", "html"),
+        (500, "application/json", "error", "json"),
+    ):
+        server.response = (status, [("Content-Type", media)])
+        requests = len(server.visits)
+        report, output = capture(command, env)
+        text += output
+        context = report["source"]["context"]
+        assert (context["status"], context["kind"], context["media_kind"]) == (status, kind, media_kind), context
+        assert len(server.visits) == requests + 1
+    return text
+
+
+def test_policy_facts(server, command, env, rejected):
+    assert rejected["source"]["policies"]["cookies"]["state"] == "unavailable"
+    server.response = (200, [
+        ("Content-Security-Policy-Report-Only", "default-src 'self'; report-uri /policy_secret"),
+        ("Strict-Transport-Security", "max-age=31536000; includeSubDomains"),
+        ("Strict-Transport-Security", "max-age=60"),
+        ("Set-Cookie", "first_secret=cookie_value; Secure; HttpOnly"),
+        ("Set-Cookie", "second_secret=cookie_value; SameSite=None"),
+        ("X-Frame-Options", "DENY"),
+        ("X-Content-Type-Options", "nosniff"),
+        ("Permissions-Policy", "geolocation=()"),
+        ("Referrer-Policy", "no-referrer"),
+        ("Cache-Control", "max-age=60, private, must-revalidate"),
+    ])
+    report, text = capture(command, env)
+    policies = report["source"]["policies"]
+    assert policies["csp"]["state"] == "report_only"
+    assert policies["hsts"]["state"] == "conflicting"
+    assert policies["cookies"]["facts"]["secure_count"] == 1
+    assert policies["cookies"]["facts"]["same_site_none_without_secure_count"] == 1
+    assert policies["framing"]["facts"]["x_frame_options"] == "deny"
+    assert policies["nosniff"]["facts"]["nosniff"] is True
+    assert policies["permissions_policy"]["facts"]["present"] is True
+    assert policies["referrer_policy"]["facts"]["policy"] == "no-referrer"
+    assert policies["cache_control"]["facts"]["max_age_seconds"] == 60
+    server.response = (200, [
+        ("Set-Cookie", "unreadable_secret=\xff; Secure"),
+        ("Set-Cookie", "first_secret=cookie_value; Path=/, second_secret=cookie_value; Secure"),
+    ])
+    report, output = capture(command, env)
+    text += output
+    assert report["source"]["policies"]["cookies"]["state"] == "malformed"
+    assert report["source"]["policies"]["cookies"]["facts"]["unreadable_count"] == 2
+    assert report["source"]["policies"]["cookies"]["facts"]["secure_count"] == 0
+    server.response = (200, [])
+    report, output = capture(command, env)
+    assert report["source"]["policies"]["cookies"]["state"] == "absent"
+    assert next(c for c in report["checks"] if c["rule_id"] == "A07-URL")["verdict"] == "insufficient_evidence"
+    return text + output
 
 
 def view(binary, env, target=None):
@@ -51,28 +131,44 @@ def exercise(folder):
     binary = Path(__file__).resolve().parents[1] / "target/debug/rustscope"
     if os.name == "nt":
         binary = binary.with_suffix(".exe")
-    key, cert = folder / "key.pem", folder / "cert.pem"
+    key, cert = make_certificate(folder, 29)
+    next_key, next_cert = make_certificate(folder, 31)
+    state = folder / "state"
+    env = dict(os.environ, RUSTSCOPE_STATE=str(state), RUSTSCOPE_TEST_CA_PEM=str(cert))
+    run_checks(key, cert, next_key, next_cert, state, env, binary)
+
+
+def make_certificate(folder, days):
+    key, cert = folder / f"key-{days}.pem", folder / f"cert-{days}.pem"
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-                    "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=localhost",
+                    "-keyout", key, "-out", cert, "-days", str(days), "-subj", "/CN=localhost",
                     "-addext", "subjectAltName=IP:127.0.0.1",
                     "-addext", "basicConstraints=critical,CA:FALSE"],
                    check=True, capture_output=True)
-    state = folder / "state"
-    env = dict(os.environ, RUSTSCOPE_STATE=str(state), RUSTSCOPE_TEST_CA_PEM=str(cert))
-    with HTTPServer(("127.0.0.1", 0), Website) as server:
+    return key, cert
+
+
+def run_checks(key, cert, next_key, next_cert, state, env, binary):
+    with FixtureServer(("127.0.0.1", 0), Website) as server:
         server.visits = []
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.load_cert_chain(cert, key)
-        server.socket = context.wrap_socket(server.socket, server_side=True)
+        server.connections = 0
+        server.response = (302, [
+            ("Location", "/never_follow_secret"),
+            ("Strict-Transport-Security", "max-age=60"),
+            ("Set-Cookie", "private_name=private_value; Secure; HttpOnly; SameSite=Lax"),
+            ("X-Private", "sensitive_metadata"),
+        ])
+        server.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server.tls.load_cert_chain(cert, key)
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        url = f"https://127.0.0.1:{server.server_port}/private_path"
+        url = f"https://127.0.0.1:{server.server_port}/private_path?private_query"
         command = [binary, "check", url, "--format", "json"]
         checked = subprocess.run(command, capture_output=True, timeout=15, env=env, check=True)
         report = json.loads(checked.stdout)
         assert report["source"]["method"] == "GET"
         assert len(report["source"]["leaf_sha256"]) == 64
         assert report["source"]["http_version"] == "HTTP/1.0"
-        assert server.visits == ["/private_path"], server.visits
+        assert server.connections == 1 and server.visits == ["/private_path?private_query"]
         checks = {item["rule_id"]: item["verdict"] for item in report["checks"]}
         assert checks == {
             "A01-01": "insufficient_evidence", "A02-02": "fail", "A04-URL": "pass",
@@ -88,18 +184,35 @@ def exercise(folder):
         untrusted = env.copy()
         del untrusted["RUSTSCOPE_TEST_CA_PEM"]
         rejected = subprocess.run(command, capture_output=True, timeout=15, env=untrusted, check=True)
-        checks = {item["rule_id"]: item["verdict"] for item in json.loads(rejected.stdout)["checks"]}
+        rejected_report = json.loads(rejected.stdout)
+        checks = {item["rule_id"]: item["verdict"] for item in rejected_report["checks"]}
         assert checks.pop("A04-URL") == "fail" and set(checks.values()) == {"insufficient_evidence"}
-        assert server.visits == ["/private_path", "/private_path"]
+        assert server.connections == 3 and server.visits == ["/private_path?private_query"] * 2
+        text = test_response_context(server, command, env, report)
+        text += test_policy_facts(server, command, env, rejected_report)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(next_cert, next_key)
+        server.tls = tls
+        longer_lived, output = capture(command, dict(env, RUSTSCOPE_TEST_CA_PEM=str(next_cert)))
+        text += output
+        certificate = longer_lived["source"]["context"]["certificate"]
+        assert certificate["days_remaining"] in (30, 31)
+        assert certificate["advisory"] == "none"
         server.shutdown()
     failed = subprocess.run(command, capture_output=True, timeout=15, env=env)
     assert failed.returncode == 2 and not failed.stdout
     latest = view(binary, env)
     assert latest["error"] and not latest.get("result")
-    text = checked.stdout + checked.stderr + failed.stderr
+    text += checked.stdout + checked.stderr + rejected.stdout + rejected.stderr + failed.stderr
     for file in state.rglob("*.json"):
         text += file.read_bytes()
-    for private in (b"private_path", b"private_name", b"private_value", b"sensitive_metadata", b"secret_body"):
+    with closing(sqlite3.connect(state / "workbench.sqlite")) as ledger:
+        text += "\n".join(ledger.iterdump()).encode()
+    for private in (
+        b"private_path", b"private_query", b"private_name", b"private_value",
+        b"sensitive_metadata", b"secret_body", b"never_follow_secret", b"policy_secret",
+        b"first_secret", b"second_secret", b"cookie_value", b"unreadable_secret",
+    ):
         assert private not in text, private
 
 
