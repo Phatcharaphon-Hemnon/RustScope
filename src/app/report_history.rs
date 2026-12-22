@@ -1,4 +1,7 @@
-use crate::{auth, evidence};
+use crate::{
+    auth,
+    evidence::{self, timeline::Timeline},
+};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Map, Value, json};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
@@ -359,6 +362,92 @@ async fn resolve_in(db: &mut SqliteConnection, id: &str) -> Result<Value> {
     report_with_advice(&report, advice.as_deref())
 }
 
+pub(super) async fn timeline(selected: Option<&str>, offset: usize) -> Result<Value> {
+    timeline_in(&mut open(&super::state()).await?, selected, offset).await
+}
+
+async fn timeline_in(
+    db: &mut SqliteConnection,
+    selected: Option<&str>,
+    offset: usize,
+) -> Result<Value> {
+    let mut tx = db.begin().await?;
+    let mut error = None;
+    let mut run = lookup_run(&mut tx, selected).await?;
+    if let Some((id, _, report, true, _)) = &run {
+        let report: Value = serde_json::from_str(report)?;
+        error = Some(json!({"id":id,"message":report["error"]}));
+        run = sqlx::query_as(&format!(
+            "SELECT {RUN_COLUMNS} FROM runs r WHERE r.id < ? AND r.failed = 0 ORDER BY r.id DESC LIMIT 1"
+        ))
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    }
+    let Some((id, scope, _, _, _)) = run else {
+        return Ok(json!({"id":null,"runs":[],"next_offset":null,"error":error}));
+    };
+    let total: usize = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM runs WHERE scope = ? AND failed = 0 AND id <= ?",
+    )
+    .bind(&scope)
+    .bind(&id)
+    .fetch_one(&mut *tx)
+    .await?
+    .try_into()?;
+    let end = total.saturating_sub(offset);
+    let start = end.saturating_sub(PAGE_SIZE as usize);
+    let mut lifecycle = Timeline::default();
+    let mut cursor = String::new();
+    let mut index = 0;
+    let mut page = Vec::new();
+    while index < end {
+        let batch = scoped_runs(&mut tx, &scope, &id, &cursor).await?;
+        for (run_id, report) in batch.into_iter().take(end - index) {
+            let report = serde_json::from_str(&report)?;
+            let entry = lifecycle.apply(&json!(run_id), &report)?;
+            if index >= start {
+                page.push(entry);
+            }
+            cursor = run_id;
+            index += 1;
+        }
+    }
+    page.reverse();
+    let next_offset = (start > 0).then_some(offset + page.len());
+    tx.commit().await?;
+    Ok(json!({"id":id,"runs":page,"next_offset":next_offset,"error":error}))
+}
+
+async fn scoped_runs(
+    db: &mut SqliteConnection,
+    scope: &str,
+    selected: &str,
+    cursor: &str,
+) -> Result<Vec<(String, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT id, report FROM runs WHERE scope = ? AND failed = 0
+         AND id <= ? AND id > ? ORDER BY id LIMIT ?",
+    )
+    .bind(scope)
+    .bind(selected)
+    .bind(cursor)
+    .bind(PAGE_SIZE)
+    .fetch_all(db)
+    .await?)
+}
+
+pub(super) async fn comparable_previous(report: &Value) -> Result<Option<Value>> {
+    let mut db = open(&super::state()).await?;
+    let row: Option<String> = sqlx::query_scalar(
+        "SELECT report FROM runs WHERE scope = ? AND failed = 0 ORDER BY id DESC LIMIT 1",
+    )
+    .bind(scope(report))
+    .fetch_optional(&mut db)
+    .await?;
+    Ok(row.map(|row| serde_json::from_str(&row)).transpose()?)
+}
+
 async fn read_view(
     db: &mut SqliteConnection,
     selected: Option<&str>,
@@ -380,7 +469,7 @@ async fn read_view(
     let run = lookup_run(&mut tx, selected).await?;
     let mut view = json!({
         "id":null,"error":null,"result":null,"baseline":null,"actions":[],
-        "diff":null,"history":history,"total":total,"version":version,
+        "diff":null,"coverage":{"rows":[]},"history":history,"total":total,"version":version,
         "reviews":{},"lifecycle":{}
     });
     if let Some((id, scope, report, failed, advice)) = run {
@@ -389,26 +478,21 @@ async fn read_view(
         if failed {
             view["error"] = result["error"].clone();
         } else {
-            let reviews = read_reviews(&mut tx, &scope, &id).await?;
-            let mut lifecycle = Lifecycle::default();
+            let reviews = read_reviews(&mut tx, &id).await?;
+            let mut lifecycle = Timeline::default();
             let mut baseline = None;
             let mut cursor = String::new();
             loop {
-                let earlier: Vec<(String, String)> = sqlx::query_as(
-                    "SELECT id, report FROM runs WHERE scope = ? AND failed = 0
-                     AND id < ? AND id > ? ORDER BY id LIMIT ?",
-                )
-                .bind(&scope)
-                .bind(&id)
-                .bind(&cursor)
-                .bind(PAGE_SIZE)
-                .fetch_all(&mut *tx)
-                .await?;
+                let earlier = scoped_runs(&mut tx, &scope, &id, &cursor).await?;
                 let last = earlier.len() < PAGE_SIZE as usize;
-                for (run_id, report) in earlier {
-                    let report = serde_json::from_str(&report)?;
-                    lifecycle.apply(&report, &Value::Null);
-                    baseline = Some(report);
+                for (run_id, prior) in earlier {
+                    if run_id == id {
+                        cursor = run_id;
+                        break;
+                    }
+                    let prior = serde_json::from_str(&prior)?;
+                    lifecycle.apply(&json!(run_id), &prior)?;
+                    baseline = Some(prior);
                     cursor = run_id;
                 }
                 if last {
@@ -432,10 +516,12 @@ async fn read_view(
                     json!(list.into_iter().map(|(_, event)| event).collect::<Vec<_>>()),
                 );
             }
-            view["lifecycle"] = lifecycle.apply(&result, &Value::Object(current_reviews));
+            let entry = lifecycle.apply(&json!(id), &result)?;
+            view["lifecycle"] = lifecycle_statuses(&entry, &current_reviews);
+            view["snapshot"] = entry;
             view["reviews"] = Value::Object(events);
             let assessment = super::workbench::evaluate_saved(result, baseline)?;
-            for key in ["result", "baseline", "actions", "diff"] {
+            for key in ["result", "baseline", "actions", "diff", "coverage"] {
                 view[key] = assessment[key].clone();
             }
         }
@@ -464,123 +550,40 @@ fn review_signature(report: &Value, check: &Value) -> String {
     .to_string()
 }
 
-fn policy_signature(report: &Value, check: &Value) -> String {
-    json!([
-        report["ruleset_version"],
-        check["rule_version"],
-        check["expected"]
-    ])
-    .to_string()
-}
-
-struct Finding {
-    failure: Value,
-    build: Value,
-    revision: Value,
-    closure: Option<i64>,
-    fixed: bool,
-}
-
-#[derive(Default)]
-struct Lifecycle(BTreeMap<String, BTreeMap<String, Finding>>);
-
-impl Lifecycle {
-    fn apply(&mut self, report: &Value, decisions: &Value) -> Value {
-        let mut state = Map::new();
-        for check in checks(report) {
-            let Some(id) = check["id"].as_str() else {
-                continue;
-            };
-            let policies = self.0.entry(id.to_owned()).or_default();
-            let policy = policy_signature(report, check);
-            let capture = check["captured_at"].as_i64();
-            let status = match check["verdict"].as_str() {
-                Some("fail") => {
-                    let status = match policies.get(&policy) {
-                        Some(prior) if prior.fixed => "regressed",
-                        Some(_) => "persistent",
-                        None => "open",
-                    };
-                    let stale = policies.get(&policy).is_some_and(|prior| {
-                        prior
-                            .closure
-                            .is_some_and(|time| capture.is_none_or(|capture| capture <= time))
-                            || prior.failure["captured_at"]
-                                .as_i64()
-                                .is_some_and(|time| capture.is_none_or(|capture| capture < time))
-                    });
-                    if !stale {
-                        policies.insert(
-                            policy,
-                            Finding {
-                                failure: check.clone(),
-                                build: report["build_id"].clone(),
-                                revision: report["revision"].clone(),
-                                closure: None,
-                                fixed: false,
-                            },
-                        );
-                    }
-                    if stale { "unverified" } else { status }
-                }
-                Some("pass") => {
-                    if let Some(prior) = policies.get_mut(&policy) {
-                        if evidence::classify(
-                            Some(&prior.failure),
-                            Some(check),
-                            prior.build != report["build_id"],
-                            prior.revision == report["revision"],
-                        )
-                        .0 == "verified_fixed"
-                            && prior
-                                .closure
-                                .is_none_or(|time| capture.is_some_and(|capture| capture >= time))
-                        {
-                            prior.fixed = true;
-                            prior.closure = capture;
-                            "verified_fixed"
-                        } else {
-                            "unverified"
-                        }
-                    } else {
-                        "passing"
-                    }
-                }
-                _ => "unverified",
-            };
-            let status = if matches!(status, "passing" | "verified_fixed")
-                && policies.values().any(|finding| !finding.fixed)
-            {
-                "unverified"
-            } else {
-                status
-            };
-            state.insert(id.to_owned(), lifecycle_status(status, &decisions[id]));
-        }
-        for (id, policies) in &self.0 {
-            if policies.values().any(|finding| !finding.fixed) {
-                state
-                    .entry(id.clone())
-                    .or_insert_with(|| lifecycle_status("unverified", &decisions[id]));
-            }
-        }
-        Value::Object(state)
+fn lifecycle_statuses(entry: &Value, decisions: &Map<String, Value>) -> Value {
+    let pending: BTreeSet<_> = entry["pending"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|pending| pending["id"].as_str())
+        .collect();
+    let mut state = Map::new();
+    for change in entry["changes"].as_array().into_iter().flatten() {
+        let id = change["id"].as_str().expect("timeline check ID");
+        let status = match (change["status"].as_str(), change["trend"].as_str()) {
+            (_, Some("regression")) => "regressed",
+            (Some("persistent"), _) => "persistent",
+            (Some("verified_fixed"), _) if !pending.contains(id) => "verified_fixed",
+            (Some("new"), _) => "open",
+            (Some("unchanged"), _) if !pending.contains(id) => "passing",
+            _ => "unverified",
+        };
+        let decision = decisions
+            .get(id)
+            .and_then(Value::as_str)
+            .unwrap_or("unreviewed");
+        state.insert(id.to_owned(), json!({"status":status,"decision":decision}));
     }
-}
-
-fn lifecycle_status(status: &str, decision: &Value) -> Value {
-    json!({"status":status,"decision":decision.as_str().unwrap_or("unreviewed")})
+    Value::Object(state)
 }
 
 type Reviews = BTreeMap<String, Vec<(String, Value)>>;
 
-async fn read_reviews(db: &mut SqliteConnection, scope: &str, id: &str) -> Result<Reviews> {
+async fn read_reviews(db: &mut SqliteConnection, id: &str) -> Result<Reviews> {
     let rows: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT e.check_id, e.signature, e.event FROM review_events e
-         JOIN runs r ON e.run_id = r.id WHERE r.scope = ? AND r.id <= ?
-         ORDER BY e.legacy_key IS NULL, e.seq",
+        "SELECT check_id, signature, event FROM review_events
+         WHERE run_id = ? ORDER BY legacy_key IS NULL, seq",
     )
-    .bind(scope)
     .bind(id)
     .fetch_all(db)
     .await?;
@@ -643,12 +646,11 @@ pub(super) async fn review(input: &Value) -> Result<()> {
 async fn add_review(db: &mut SqliteConnection, input: &Value) -> Result<()> {
     let id = required(input, "id", 255)?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
-    let (scope, report): (String, String) =
-        sqlx::query_as("SELECT scope, report FROM runs WHERE id = ? AND failed = 0")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .context("Unknown report")?;
+    let report: String = sqlx::query_scalar("SELECT report FROM runs WHERE id = ? AND failed = 0")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .context("Unknown report")?;
     let report: Value = serde_json::from_str(&report)?;
     if let Some(legacy) = input.get("legacy") {
         migrate_reviews(&mut tx, legacy, &report).await?;
@@ -677,7 +679,7 @@ async fn add_review(db: &mut SqliteConnection, input: &Value) -> Result<()> {
     };
     let selected = input["check_ids"].as_array().context("Missing check IDs")?;
     ensure!(!selected.is_empty(), "Select at least one check");
-    let reviews = read_reviews(&mut tx, &scope, id).await?;
+    let reviews = read_reviews(&mut tx, id).await?;
     let at: String = sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
         .fetch_one(&mut *tx)
         .await?;
@@ -695,7 +697,7 @@ async fn add_review(db: &mut SqliteConnection, input: &Value) -> Result<()> {
             None => json!("unreviewed"),
         };
         let event = json!({"author":author,"rationale":rationale,"decision":decision,
-            "at":at,"build":report["build_id"],"reviewDate":review_date,"old":old});
+            "at":at,"build":report["build_id"],"run_id":id,"reviewDate":review_date,"old":old});
         insert_event(&mut tx, id, key, &signature, &event, None).await?;
     }
     tx.commit().await?;

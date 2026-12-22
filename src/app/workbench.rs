@@ -9,6 +9,8 @@ pub(super) fn print_help() {
   rustscope check [HTTPS_URL] [--bundle FILE] [--save] [--use-policy]
   rustscope history [--search TEXT] [--offset N] [--format json]
   rustscope report [RUN] [--format json]
+  rustscope timeline [RUN] [--offset N] [--format text|json]
+  rustscope coverage [RUN] [--format text|json]
   rustscope save RESULT
   rustscope findings [RUN] [FILTERS] [--format json]
   rustscope review CHECK_ID... --decision DECISION --author NAME --rationale NOTE [--review-date DATE] [--run RUN]
@@ -89,11 +91,14 @@ pub(super) fn evaluate_saved(result: Value, baseline: Option<Value>) -> Result<V
     let result = unpack(result);
     let baseline = baseline.map(unpack);
     let actions = evidence::next(&result)?;
+    let coverage = evidence::coverage(&result)?;
     let diff = baseline
         .as_ref()
         .map(|b| evidence::diff(b, &result))
         .transpose()?;
-    Ok(json!({"result":result,"baseline":baseline,"actions":actions,"diff":diff}))
+    Ok(
+        json!({"result":result,"baseline":baseline,"actions":actions,"diff":diff,"coverage":coverage}),
+    )
 }
 
 pub(super) fn assemble(mut manifest: Value, sources: Vec<Value>) -> Result<Value> {
@@ -163,7 +168,21 @@ pub(super) async fn assess(input: &Value, save: bool) -> Result<(Value, Option<S
         field(input, "min_severity"),
     )?;
     if let Some(model) = field(input, "local_model") {
-        review::advise(&mut result, model).await;
+        let comparison = history::comparable_previous(&result)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|previous| evidence::diff(&previous, &result).ok());
+        let comparison = comparison.as_ref().filter(|diff| {
+            diff["changes"].as_array().is_some_and(|changes| {
+                changes.iter().any(|change| {
+                    change["status"] != "not_comparable"
+                        && change["before"].is_object()
+                        && change["after"].is_object()
+                })
+            })
+        });
+        review::advise(&mut result, model, comparison).await;
     }
     let id = if save || url.is_some() {
         Some(history::save(&result).await?)
@@ -273,6 +292,22 @@ pub(super) async fn action(mut input: Value) -> Result<Value> {
             )
             .await
         }
+        "timeline" => {
+            if id.is_none() && input["result"].is_object() {
+                return evidence::timeline::summarize(&[unpack(input["result"].take())]);
+            }
+            history::timeline(id, input["offset"].as_u64().unwrap_or_default().try_into()?).await
+        }
+        "coverage" => {
+            let result = if let Some(id) = id {
+                resolve(id).await?
+            } else if input["result"].is_object() {
+                unpack(input["result"].take())
+            } else {
+                resolve("latest").await?
+            };
+            evidence::coverage(&result)
+        }
         "version" => Ok(json!({"version":history::version().await?})),
         "search" => {
             history::search(
@@ -318,13 +353,16 @@ pub(super) async fn action(mut input: Value) -> Result<Value> {
         "policy" => policy(input.get("settings")).await,
         "review" => {
             history::review(&input).await?;
-            selected_view(id, 0, field(&input, "baseline_id")).await
+            let mut current = selected_view(id, 0, field(&input, "baseline_id")).await?;
+            current["review_run_id"] = current["id"].clone();
+            Ok(current)
         }
         "advise" => {
             let mut current = selected_view(id, 0, field(&input, "baseline_id")).await?;
             ensure!(current["result"].is_object(), "Choose a completed run");
             let model = field(&input, "local_model").context("Specify a local model")?;
-            review::advise(&mut current["result"], model).await;
+            let comparison = current["diff"].as_object().map(|_| current["diff"].clone());
+            review::advise(&mut current["result"], model, comparison.as_ref()).await;
             let key = format!(
                 "advice:{}",
                 current["id"].as_str().context("Missing run ID")?

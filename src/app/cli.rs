@@ -89,7 +89,7 @@ pub(super) async fn run() -> Result<()> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     if let [
         command @ ("check" | "diff" | "next" | "bundle" | "viz" | "history" | "findings" | "review"
-        | "export" | "advise" | "save" | "report" | "policy"),
+        | "export" | "advise" | "save" | "report" | "policy" | "timeline" | "coverage"),
         options @ ..,
     ] = args.as_slice()
         && (*command != "history" || options.first().is_none_or(|option| option.starts_with('-')))

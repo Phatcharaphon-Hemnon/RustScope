@@ -344,23 +344,40 @@ async fn diff(args: &[&str]) -> Result<()> {
     let mut out = io::stdout().lock();
     writeln!(
         out,
-        "{} / {} / build {} → {}",
+        "{} / {} / {} {} → {}",
         safe_field(&result["project"]),
         safe_field(&result["environment"]),
+        safe_field(&result["kind"]),
         safe_field(&result["before_build_id"]),
         safe_field(&result["after_build_id"])
     )?;
     for change in result["changes"].as_array().into_iter().flatten() {
-        writeln!(
-            out,
-            "{} · {} · {}",
-            safe_field(&change["id"]),
-            safe_field(&change["status"]),
-            safe_field(&change["reason"])
-        )?;
+        print_change(&mut out, change, "")?;
     }
     out.flush()?;
     Ok(())
+}
+
+fn print_change(out: &mut impl Write, change: &Value, indent: &str) -> io::Result<()> {
+    let status = change.get("trend").unwrap_or(&change["status"]);
+    write!(
+        out,
+        "{indent}{} · {} · {}",
+        safe_field(&change["id"]),
+        safe_field(status),
+        safe_field(&change["reason"])
+    )?;
+    let delta = &change["delta"];
+    if delta.is_object() {
+        write!(
+            out,
+            " · {} → {} {}",
+            compact_value(&delta["before"]),
+            compact_value(&delta["after"]),
+            safe_field(&delta["unit"])
+        )?;
+    }
+    writeln!(out)
 }
 
 async fn next(args: &[&str]) -> Result<()> {
@@ -392,11 +409,15 @@ async fn next(args: &[&str]) -> Result<()> {
             .join(", ");
         writeln!(
             out,
-            "{} · {}\n  {}",
+            "{} ({}) · {}\n  {}",
             safe_field(&action["action"]),
+            safe_field(&action["basis"]),
             ids,
             safe_field(&action["change"])
         )?;
+        print_field(&mut out, "Location", &action["location"])?;
+        print_field(&mut out, "Verify", &action["verification"]["requires"])?;
+        print_field(&mut out, "Example", &action["example"])?;
     }
     out.flush()?;
     Ok(())
@@ -497,6 +518,92 @@ async fn local(command: &str, args: &[&str]) -> Result<()> {
                 );
             }
         }
+        "timeline" => {
+            let opts = Options::parse(args, &["--format", "--offset"], &[], 0..=1)?;
+
+            let offset: usize = opts.get("--offset").unwrap_or("0").parse()?;
+
+            let data = workbench::action(json!({
+
+                "action":"timeline","id":opts.files.first(),"offset":offset,
+
+            }))
+            .await?;
+
+            if opts.json()? {
+                return json_output(&data, stdout());
+            }
+
+            if let Some(message) = data["error"]["message"].as_str() {
+                eprintln!("{}", clean(message));
+            }
+
+            let mut out = stdout();
+            for run in data["runs"].as_array().into_iter().flatten() {
+                writeln!(
+                    out,
+                    "{} · {} {}",
+                    safe_field(&run["id"]),
+                    safe_field(&run["kind"]),
+                    safe_field(&run["build_id"])
+                )?;
+                for change in run["changes"].as_array().into_iter().flatten() {
+                    print_change(&mut out, change, "  ")?;
+                }
+                let pending = run["pending"].as_array().map_or(0, Vec::len);
+                writeln!(out, "  {pending} unresolved failure(s)")?;
+            }
+            if let Some(offset) = data["next_offset"].as_u64() {
+                writeln!(out, "Next page: --offset {offset}")?;
+            }
+        }
+
+        "coverage" => {
+            let opts = Options::parse(args, &["--format"], &[], 0..=1)?;
+
+            let mut input = json!({"action":"coverage","id":opts.files.first()});
+
+            if let Some(path) = opts
+                .files
+                .first()
+                .filter(|path| std::path::Path::new(path).is_file())
+            {
+                input["result"] = read_json(path)?;
+
+                input["id"] = Value::Null;
+            }
+
+            let data = workbench::action(input).await?;
+
+            if opts.json()? {
+                return json_output(&data, stdout());
+            }
+
+            for row in data["rows"].as_array().into_iter().flatten() {
+                let verdict = match row["verdict"].as_str() {
+                    Some("insufficient_evidence") => "Not assessed",
+
+                    Some("pass") => "Pass",
+
+                    _ => "Fail",
+                };
+
+                println!(
+                    "{} · {} · {verdict}",
+                    safe_field(&row["category"]),
+                    safe_field(&row["source"])
+                );
+
+                for reason in row["missing"].as_array().into_iter().flatten() {
+                    println!("  {}", safe_field(reason));
+                }
+
+                if let Some(step) = workbench::field(row, "next_step") {
+                    println!("  {}", clean(step));
+                }
+            }
+        }
+
         "policy" => {
             let opts = Options::parse(
                 args,

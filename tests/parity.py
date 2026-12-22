@@ -75,8 +75,35 @@ def test():
         assert api("view", id=current["id"])["reviews"][key][-1]["author"] == "CLI"
 
 
+
+def test_selected_run_stays_pinned():
+    before = EXAMPLES / "release-41.json"
+    with viz() as api:
+        cli("check", "--bundle", before, "--save")
+        first = api("view")
+        key = "A02-02/accounts-https"
+        cli("check", "--bundle", EXAMPLES / "release-42.json", "--save")
+        second = api("view")
+        assert first["id"] != second["id"]
+        reviewed = api("review", id=first["id"], check_ids=[key], decision="confirmed",
+                       author="Web", rationale="Review first run")
+        assert reviewed["review_run_id"] == reviewed["id"] == first["id"]
+        assert key not in api("view", id=second["id"])["reviews"]
+        exported = api("export", id=first["id"], check_ids=[key], format="csv")["content"]
+        assert exported.count(key) == 1
+        for command in ["coverage", "timeline"]:
+            assert api(command, id=first["id"]) == json.loads(
+                cli(command, first["id"], "--format", "json")
+            )
+        assert first["coverage"] == api("coverage", result=first["result"])
+        for view in [first, second]:
+            coverage_ids = [check_id for row in view["coverage"]["rows"] for check_id in row["check_ids"]]
+            assert len(coverage_ids) == len(set(coverage_ids))
+            assert set(coverage_ids) == {check["id"] for check in view["result"]["checks"]}
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as state:
         env = dict(os.environ, RUSTSCOPE_STATE=state)
         test()
+        test_selected_run_stays_pinned()
     print("Live CLI / viz checks, reports, history, comparisons, triage, exports, settings and restart passed")

@@ -2,13 +2,15 @@
 
 import json
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.request
 import xml.etree.ElementTree as ET
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 
@@ -35,17 +37,140 @@ class Model(BaseHTTPRequestHandler):
         assert self.path == "/api/chat"
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         summaries = json.loads(body["messages"][1]["content"])
-        for summary in summaries:
-            assert set(summary) == {"rule", "index", "category", "verdict", "reason", "remediation"}
+        self.server.requests.append(summaries)
         reply = {"advice": [
-            {"index": item["index"], "advice": "Review the policy."} for item in summaries
+            {"index": item["index"], "advice": "The model claims it is fixed."} for item in summaries
         ]}
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(json.dumps({"message": {"content": json.dumps(reply)}}).encode())
+        case = self.server.reply_case
+        if case == "unknown":
+            reply["advice"][-1]["index"] = 999
+        if case == "duplicate":
+            reply["advice"][-1]["index"] = reply["advice"][0]["index"]
+        if case == "timeout":
+            time.sleep(7)
+        content = "{" if case == "malformed" else json.dumps(reply)
+        try:
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps({"message": {"content": content}}).encode())
+        except (BrokenPipeError, ConnectionResetError):
+            if case != "timeout":
+                raise
+
+
+def test_advice_is_advisory(args, result, before, folder):
+    with ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
+        server.requests = []
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        env = {"RUSTSCOPE_OLLAMA_URL": f"http://127.0.0.1:{server.server_port}",
+               "RUSTSCOPE_STATE": str(folder / "advice-state")}
+        try:
+            options = [*args, "--fail-on", "incomplete"]
+            assert run(*options, code=1, **env) == result
+            assert not server.requests
+            original = folder / "advice-original.json"
+            original.write_text(json.dumps(result), encoding="utf-8")
+            original_diff = run("diff", before, original, "--format", "json")
+            original_actions = run("next", original, "--format", "json")
+            for case in ("false_fix", "unknown", "duplicate", "malformed", "timeout"):
+                server.reply_case = case
+                reviewed = run(*options, "--local-model", "fixture", code=1, **env)
+                outcome = reviewed.pop("review")
+                assert reviewed == result
+                assert outcome["advisory"] is True
+                assert outcome["status"] == ("completed" if case == "false_fix" else "unavailable")
+                reviewed["review"] = outcome
+                tested = folder / "advice-tested.json"
+                tested.write_text(json.dumps(reviewed), encoding="utf-8")
+                assert run("diff", before, tested, "--format", "json") == original_diff
+                assert run("next", tested, "--format", "json") == original_actions
+            for summaries in server.requests:
+                for item in summaries:
+                    assert set(item) == {"rule", "index", "category", "verdict", "reason",
+                                         "remediation", "change_status", "trend"}
+                    assert item["change_status"] is None and item["trend"] is None
+                assert "accounts-https" not in json.dumps(summaries)
+                assert "deploy/accounts.conf" not in json.dumps(summaries)
+            run("check", "--bundle", ROOT / "examples/release-41.json", "--format", "json",
+                "--save", **env)
+            server.reply_case = "false_fix"
+            with_baseline = run(*options, "--local-model", "fixture", code=1, **env)
+            assert with_baseline["review"]["status"] == "completed"
+            assert any(item["change_status"] == "persistent" for item in server.requests[-1])
+        finally:
+            server.shutdown()
+
+
+def test_ci_identity(folder):
+    collect_build = runpy.run_path(str(ROOT / "examples/demo-app/run.py"))["collect_build"]
+    raw = folder / "app-42.json"
+    template = {
+        "schema_version": 1, "project": "Orders demo", "environment": "loopback",
+        "revision": "evidence-demo-42", "build_id": "42",
+        "controls": [{"rule_id": "A09-01", "resource": "orders-sign-in",
+                      "job": "verify-signin-audit", "expected": {"outcome": "success"}}],
+        "observations": [],
+    }
+    raw.write_text(json.dumps({**template, "revision": "wrong"}), encoding="utf-8")
+    try:
+        collect_build(folder, 42, None, raw)
+    except ValueError as error:
+        assert "revision" in str(error)
+    else:
+        raise AssertionError("CI accepted a mismatched revision")
+
+    raw.write_text(json.dumps(template), encoding="utf-8")
+    bundle = collect_build(folder, 42, None, raw)
+    report = run("check", "--bundle", bundle, "--format", "json", "--fail-on", "incomplete", code=1)
+    assert report["checks"][0]["verdict"] == "insufficient_evidence"
+
+    raw.write_text(json.dumps({**template, "revision": "evidence-demo-41", "build_id": "41",
+                              "observations": [{"rule_id": "A09-01", "resource": "orders-sign-in",
+                                                "build_id": "41", "revision": "evidence-demo-41",
+                                                "ref": "ci/audit-41", "complete": True,
+                                                "data": {"test": {"correlation_id": "fixture",
+                                                                  "timestamp": 100, "completed": True},
+                                                         "audit": {"window_start": 99, "window_end": 101,
+                                                                   "complete": True, "events": []}}}]}),
+                   encoding="utf-8")
+    prior = collect_build(folder, 41, None, raw)
+    raw.write_text(json.dumps(template), encoding="utf-8")
+    bundle = collect_build(folder, 42, prior, raw)
+    before, after = folder / "ci-before.json", folder / "ci-after.json"
+    before.write_text(json.dumps(run("check", "--bundle", prior, "--format", "json")), encoding="utf-8")
+    after.write_text(json.dumps(run("check", "--bundle", bundle, "--format", "json",
+                                   "--fail-on", "incomplete", code=1)), encoding="utf-8")
+    changes = run("diff", before, after, "--format", "json")
+    assert changes["changes"][0]["status"] == "not_comparable"
+
+
+def test_group_provenance(actions, result, folder):
+    accounts = next(item for item in actions if "A02-02/accounts-https" in item["check_ids"])
+    assert accounts["basis"] == "confirmed"
+    assert accounts["location"] == "deploy/accounts.conf:17"
+    assert accounts["expected"]["min_max_age_seconds"] == 31536000
+    assert accounts["verification"]["resource"] == "accounts-https"
+    receipts = next(item for item in actions if "A02-02/receipts-https" in item["check_ids"])
+    assert receipts["basis"] == "evidence_gap"
+    assert receipts["action"] == "collect_evidence"
+    assert receipts["verification"]["job"] == "capture-https-headers"
+    assert "fresh HTTPS" in receipts["verification"]["requires"]
+
+    original = next(check for check in result["checks"] if check["id"] == "A02-02/accounts-https")
+    url_report = {**result, "source": {"kind": "https_url"}, "checks": [
+        {**original, "id": f"A02-02/{name}", "resource": name, "setting_id": None,
+         "setting_revision": None, "location": None}
+        for name in ("endpoint-a", "endpoint-b")
+    ]}
+    file = folder / "synthetic-url-report.json"
+    file.write_text(json.dumps(url_report), encoding="utf-8")
+    url_actions = run("next", file, "--format", "json")
+    assert len(url_actions) == 2
+    assert all(item["basis"] == "suggested" and item["location"] is None for item in url_actions)
 
 
 def main(folder):
+    test_ci_identity(folder)
     source = ROOT / "examples/release-42.json"
     before, after = folder / "before.json", folder / "after.json"
     xml = folder / "checks.xml"
@@ -62,19 +187,14 @@ def main(folder):
     assert changes["counts"]["verified_fixed"] == 10
     actions = run("next", after, "--format", "json")
     assert {a["action"] for a in actions} == {"edit_setting", "collect_evidence"}
+    test_group_provenance(actions, result, folder)
     bundle = json.loads(source.read_text())
     manifest, records = folder / "manifest.json", folder / "records.json"
     records.write_text(json.dumps(bundle.pop("observations")))
     manifest.write_text(json.dumps(bundle))
     assert run("bundle", "--manifest", manifest, "--evidence", records) == json.loads(source.read_text())
 
-    with HTTPServer(("127.0.0.1", 0), Model) as server:
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        reviewed = run(*args, "--local-model", "fixture",
-                       RUSTSCOPE_OLLAMA_URL=f"http://127.0.0.1:{server.server_port}")
-        server.shutdown()
-    assert reviewed["checks"] == result["checks"]
-    assert len(reviewed["review"]["advice"]) == 2
+    test_advice_is_advisory(args, result, before, folder)
     unavailable = run(*args, "--local-model", "fixture", RUSTSCOPE_OLLAMA_URL="https://example.invalid")
     assert unavailable["review"]["status"] == "unavailable"
     assert unavailable["checks"] == result["checks"]

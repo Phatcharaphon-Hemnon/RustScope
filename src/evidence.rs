@@ -2,6 +2,8 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) mod timeline;
+
 const PASS: &str = "pass";
 const FAIL: &str = "fail";
 const UNKNOWN: &str = "insufficient_evidence";
@@ -60,6 +62,13 @@ fn rule(id: &str) -> Rule {
         fix,
         verify,
     }
+}
+
+pub(crate) fn advice_guidance(id: &str, gap: bool) -> Option<&'static str> {
+    RULES.contains(&id).then(|| {
+        let rule = rule(id);
+        if gap { rule.verify } else { rule.fix }
+    })
 }
 
 fn array<'a>(value: &'a Value, key: &str) -> Result<&'a [Value]> {
@@ -540,15 +549,21 @@ pub fn next(result: &Value) -> Result<Value> {
         let setting = &check["setting_id"];
         let key = match check["verdict"].as_str() {
             Some(UNKNOWN) => json!(["collect_evidence", field(check, "artifact")?, check["job"]]),
-            Some(FAIL) if setting.as_str().is_some_and(|id| !id.trim().is_empty()) => json!([
-                "edit_setting",
-                setting,
-                check["rule_id"],
-                check["rule_version"],
-                check["expected"],
-                check["fix"],
-                check["location"]
-            ]),
+            Some(FAIL)
+                if source_for(result, check) != "url"
+                    && check["setting_revision"] == result["revision"]
+                    && setting.as_str().is_some_and(|id| !id.trim().is_empty()) =>
+            {
+                json!([
+                    "edit_setting",
+                    setting,
+                    check["rule_id"],
+                    check["rule_version"],
+                    check["expected"],
+                    check["fix"],
+                    check["location"]
+                ])
+            }
             Some(FAIL) => json!(["inspect_source", id]),
             _ => continue,
         };
@@ -596,18 +611,51 @@ pub fn next(result: &Value) -> Result<Value> {
             ),
             _ => field(check, "fix")?.to_owned(),
         };
+        let basis = match action {
+            "edit_setting" => "confirmed",
+            "collect_evidence" => "evidence_gap",
+            _ => "suggested",
+        };
+        let verification = json!({
+            "job": (jobs.len() == 1).then(|| jobs.first().copied()).flatten(),
+            "jobs":jobs,
+            "resource": (resources.len() == 1).then(|| resources.first().copied()).flatten(),
+            "resources":resources,
+            "requires":requires.into_iter().collect::<Vec<_>>().join(" "),
+        });
+        let observations: Vec<_> = members.iter().map(|(_, check)| json!({
+            "check_id":check["id"],"observed":check["observed"],"expected":check["expected"],
+        })).collect();
+        let example = if action == "collect_evidence" {
+            "Collect an observation with the current build and revision, a distinct reference, and a complete capture."
+        } else {
+            match check["rule_id"].as_str() {
+                Some("A02-02") => {
+                    "On HTTPS responses, set Strict-Transport-Security max-age to the required lifetime."
+                }
+                Some("A07-URL" | "A07-07") => {
+                    "Set Secure on cookies intended for HTTPS-only transmission."
+                }
+                Some("A01-01") => "Enforce the expected role permission on the named route.",
+                Some("A04-04" | "A04-URL") => {
+                    "Deploy a certificate valid for the endpoint and configure the required minimum TLS version."
+                }
+                Some("A05-01") => "Bind application values as query parameters.",
+                _ => "Record the sign-in outcome and correlate it with the complete audit window.",
+            }
+        };
         actions.push(json!({
-            "action":action, "check_ids":check_ids, "severity":severity, "evidence_refs":evidence_refs,
+            "action":action, "basis":basis, "check_ids":check_ids, "severity":severity,
+            "evidence_refs":evidence_refs, "observations":observations,
+            "expected":check["expected"],
             "setting_id": if action == "edit_setting" { &check["setting_id"] } else { &Value::Null },
-            "location": if action == "collect_evidence" { &Value::Null } else { &check["location"] },
-            "artifact":check["artifact"], "change":change,
-            "verify":{
-                "job": (jobs.len() == 1).then(|| jobs.first().copied()).flatten(),
-                "jobs":jobs,
-                "resource": (resources.len() == 1).then(|| resources.first().copied()).flatten(),
-                "resources":resources,
-                "requires":requires.into_iter().collect::<Vec<_>>().join(" "),
+            "location": if action == "collect_evidence" || source_for(result, check) == "url" {
+                &Value::Null
+            } else {
+                &check["location"]
             },
+            "artifact":check["artifact"], "change":change,
+            "verify":verification, "verification":verification, "example":example,
         }));
     }
     actions.sort_by(|left, right| {
@@ -715,22 +763,215 @@ pub fn diff(before: &Value, after: &Value) -> Result<Value> {
     for id in ids {
         let previous = prior.get(id).copied();
         let candidate = current.get(id).copied();
-        let (status, reason) = classify(
-            previous,
-            candidate,
-            before["build_id"] != after["build_id"],
-            before["revision"] == after["revision"],
-        );
-        *counts.get_mut(status).expect("known comparison status") += 1;
-        changes.push(
-            json!({"id":id,"status":status,"before":previous,"after":candidate,"reason":reason}),
-        );
+        let change = compare_change(id, before, after, previous, candidate);
+        *counts
+            .get_mut(change["status"].as_str().expect("comparison status"))
+            .expect("known comparison status") += 1;
+        changes.push(change);
     }
     Ok(json!({
         "schema_version":1, "project":after["project"], "environment":after["environment"],
-        "before_build_id":before["build_id"], "after_build_id":after["build_id"], "counts":counts,
+        "before_build_id":before["build_id"], "after_build_id":after["build_id"],
+        "kind":report_kind(after), "counts":counts,
         "changes":changes,
     }))
+}
+
+fn compare_change(
+    id: &str,
+    before: &Value,
+    after: &Value,
+    previous: Option<&Value>,
+    candidate: Option<&Value>,
+) -> Value {
+    // A comparison across evidence sources cannot establish a fresh result for a control.
+    let reason = if let (Some(previous), Some(candidate)) = (previous, candidate) {
+        comparison_boundary(before, after, previous, candidate)
+    } else if previous.is_some_and(|check| source_for(before, check) == "url")
+        && after["source"]["kind"] == "https_url"
+        && before["source"]["endpoint"] != after["source"]["endpoint"]
+    {
+        Some("endpoint_changed")
+    } else {
+        None
+    };
+    let different_build = before["build_id"] != after["build_id"];
+    let same_revision = before["revision"] == after["revision"];
+    let (status, reason) = reason.map_or_else(
+        || match (previous, candidate) {
+            (Some(previous), Some(candidate))
+                if previous["verdict"] == PASS
+                    && candidate["verdict"] == FAIL
+                    && !fresh_record(previous, candidate, different_build, same_revision) =>
+            {
+                ("not_comparable", "fresh_evidence_required")
+            }
+            _ => classify(previous, candidate, different_build, same_revision),
+        },
+        |reason| ("not_comparable", reason),
+    );
+    let mut change = json!({
+        "id":id,"status":status,"before":previous,"after":candidate,"reason":reason,
+    });
+    if let (Some(previous), Some(candidate)) = (previous, candidate)
+        && status != "not_comparable"
+    {
+        if previous["verdict"] == PASS
+            && candidate["verdict"] == FAIL
+            && fresh_record(previous, candidate, different_build, same_revision)
+        {
+            change["trend"] = json!("regression");
+        }
+        if let Some(delta) = observation_delta(previous, candidate) {
+            change["delta"] = delta;
+        }
+    }
+    change
+}
+
+fn comparison_boundary(
+    before: &Value,
+    after: &Value,
+    previous: &Value,
+    candidate: &Value,
+) -> Option<&'static str> {
+    if before["project"] != after["project"] || before["environment"] != after["environment"] {
+        return Some("scope_changed");
+    }
+    let source = source_for(before, previous);
+    if source != source_for(after, candidate) {
+        return Some("evidence_source_changed");
+    }
+    if before["ruleset_version"] != after["ruleset_version"]
+        || previous["rule_version"] != candidate["rule_version"]
+    {
+        return Some("rule_version_changed");
+    }
+    if previous["expected"] != candidate["expected"] {
+        return Some("effective_policy_changed");
+    }
+    if source != "url" {
+        return None;
+    }
+    if before["source"]["endpoint"] != after["source"]["endpoint"] {
+        return Some("endpoint_changed");
+    }
+    // Certificate validation is connection evidence, independent of HTTP response context.
+    if previous["rule_id"] == "A04-URL" {
+        return None;
+    }
+    let a = &before["source"]["context"];
+    let b = &after["source"]["context"];
+    if a["status"].as_u64().is_none()
+        || b["status"].as_u64().is_none()
+        || a["kind"].as_str().is_none()
+        || b["kind"].as_str().is_none()
+    {
+        return Some("response_context_missing");
+    }
+    if a["status"] != b["status"] {
+        return Some("response_status_changed");
+    }
+    if a["kind"] != b["kind"] || a["media_kind"] != b["media_kind"] {
+        return Some("response_kind_changed");
+    }
+    None
+}
+
+fn observation_delta(previous: &Value, candidate: &Value) -> Option<Value> {
+    let (field, unit) = match candidate["rule_id"].as_str()? {
+        "A02-02" => ("max_age_seconds", "seconds"),
+        "A07-URL" => ("secure_count", "cookies"),
+        _ => return None,
+    };
+    Some(json!({
+        "before":previous["observed"][field].as_u64()?,
+        "after":candidate["observed"][field].as_u64()?,
+        "unit":unit,
+    }))
+}
+
+/// Identify response observations by the collector's endpoint resource.
+fn source_for(result: &Value, check: &Value) -> &'static str {
+    if result["source"]["kind"] == "https_url"
+        && result["source"]["endpoint"].is_string()
+        && check["resource"] == result["source"]["endpoint"]
+        && matches!(
+            check["rule_id"].as_str(),
+            Some("A02-02" | "A04-URL" | "A07-URL")
+        )
+    {
+        "url"
+    } else {
+        "application"
+    }
+}
+
+pub(crate) fn report_kind(result: &Value) -> &'static str {
+    if result["source"]["kind"] == "https_url" && result["source"]["origin"].is_null() {
+        "capture"
+    } else {
+        "build"
+    }
+}
+
+pub(crate) fn coverage(result: &Value) -> Result<Value> {
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
+    for check in result_checks(result)?.into_values() {
+        groups
+            .entry((field(check, "category")?, source_for(result, check)))
+            .or_default()
+            .push(check);
+    }
+    let mut rows = Vec::new();
+    for rule_id in RULES {
+        let category = match rule_id {
+            "A01-01" => "A01:2025",
+            "A02-02" => "A02:2025",
+            "A04-04" => "A04:2025",
+            "A05-01" => "A05:2025",
+            "A07-07" => "A07:2025",
+            _ => "A09:2025",
+        };
+        if !groups.keys().any(|(present, _)| *present == category) {
+            rows.push(json!({
+                "category":category,"source":"application","check_ids":[],
+                "verdict":UNKNOWN,"missing":["control_not_declared_in_report"],
+                "next_step":rule(rule_id).verify,
+            }));
+        }
+    }
+    for ((category, source), checks) in groups {
+        let missing: BTreeSet<_> = checks
+            .iter()
+            .filter(|check| check["verdict"] == UNKNOWN)
+            .filter_map(|check| check["reason"].as_str())
+            .collect();
+        let verdict = if checks.iter().any(|check| check["verdict"] == FAIL) {
+            FAIL
+        } else if !missing.is_empty() || checks.iter().any(|check| check["verdict"] == UNKNOWN) {
+            UNKNOWN
+        } else {
+            PASS
+        };
+        let next_step: BTreeSet<_> = checks
+            .iter()
+            .filter(|check| check["verdict"] != PASS)
+            .filter_map(|check| check["verify"].as_str())
+            .collect();
+        rows.push(json!({
+            "category":category,"source":source,
+            "check_ids":checks.iter().map(|check| &check["id"]).collect::<Vec<_>>(),
+            "verdict":verdict,"missing":missing,"next_step":next_step.into_iter().collect::<Vec<_>>().join(" "),
+        }));
+    }
+    rows.sort_by(|a, b| {
+        a["category"]
+            .as_str()
+            .cmp(&b["category"].as_str())
+            .then_with(|| a["source"].as_str().cmp(&b["source"].as_str()))
+    });
+    Ok(json!({"rows":rows}))
 }
 
 #[cfg(test)]
@@ -753,6 +994,123 @@ mod tests {
             .iter()
             .find(|check| check["id"] == id)
             .unwrap()
+    }
+
+    #[test]
+    fn timeline_gap_and_regression() {
+        let mut failed = check(&release(41), false).unwrap();
+        let mut passed = check(&release(42), false).unwrap();
+        let chosen = failed["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| {
+                c["verdict"] == FAIL && by_id(&passed, c["id"].as_str().unwrap())["verdict"] == PASS
+            })
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        for report in [&mut failed, &mut passed] {
+            report["checks"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|check| check["id"] == chosen);
+        }
+        failed["checks"][0]["captured_at"] = json!(1);
+        passed["checks"][0]["captured_at"] = json!(4);
+        let mut missing = passed.clone();
+        missing["checks"] = json!([]);
+        let mut still_failed = failed.clone();
+        still_failed["checks"][0]["captured_at"] = json!(3);
+        still_failed["checks"][0]["observation_ref"] = json!("new-failure");
+        still_failed["checks"][0]["evidence_refs"] = json!(["new-failure"]);
+        let mut regression = still_failed.clone();
+        regression["checks"][0]["captured_at"] = json!(5);
+        let sequence =
+            timeline::summarize(&[failed, missing, still_failed, passed, regression]).unwrap();
+        assert_eq!(sequence["runs"][2]["changes"][0]["status"], "persistent");
+        assert_eq!(sequence["runs"][2]["pending"][0]["id"], chosen);
+        assert_eq!(
+            sequence["runs"][3]["changes"][0]["status"],
+            "verified_fixed"
+        );
+        assert_eq!(sequence["runs"][3]["pending"], json!([]));
+        assert_eq!(sequence["runs"][4]["changes"][0]["trend"], "regression");
+    }
+
+    #[test]
+    fn url_fixes_require_matching_response_context() {
+        let mut failed = check(&release(41), false).unwrap();
+        let mut passed = check(&release(42), false).unwrap();
+        let id = diff(&failed, &passed).unwrap()["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|change| change["status"] == "verified_fixed")
+            .unwrap()["id"]
+            .clone();
+        for report in [&mut failed, &mut passed] {
+            report["checks"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|check| check["id"] == id);
+            report["source"] = json!({
+                "kind":"https_url","endpoint":report["checks"][0]["resource"],
+                "context":{"status":200,"kind":"html","media_kind":"html"},
+            });
+        }
+        assert_eq!(
+            diff(&failed, &passed).unwrap()["changes"][0]["status"],
+            "verified_fixed"
+        );
+        let cases = [
+            (
+                "/source/endpoint",
+                json!("different"),
+                "evidence_source_changed",
+            ),
+            (
+                "/source/context/status",
+                json!(302),
+                "response_status_changed",
+            ),
+            (
+                "/source/context/kind",
+                json!("json"),
+                "response_kind_changed",
+            ),
+            (
+                "/source/context/media_kind",
+                json!("json"),
+                "response_kind_changed",
+            ),
+            ("/source/context", Value::Null, "response_context_missing"),
+            ("/checks/0/rule_version", json!("2"), "rule_version_changed"),
+            (
+                "/checks/0/expected",
+                json!({"min_max_age_seconds":60}),
+                "effective_policy_changed",
+            ),
+            (
+                "/checks/0/observation_ref",
+                failed["checks"][0]["observation_ref"].clone(),
+                "fresh_evidence_required",
+            ),
+        ];
+        for (path, value, reason) in cases {
+            let mut changed = passed.clone();
+            *changed.pointer_mut(path).unwrap() = value;
+            let diff = diff(&failed, &changed).unwrap();
+            assert_eq!(diff["changes"][0]["status"], "not_comparable", "{path}");
+            assert_eq!(diff["changes"][0]["reason"], reason, "{path}");
+        }
+        failed["checks"][0]["captured_at"] = json!(2);
+        passed["checks"][0]["captured_at"] = json!(1);
+        assert_eq!(
+            diff(&failed, &passed).unwrap()["changes"][0]["status"],
+            "not_comparable"
+        );
     }
 
     #[test]

@@ -662,7 +662,7 @@ pub(crate) async fn local_review(model: &str, summaries: &Value) -> Result<Value
     );
     let (path, mut payload) = settings.request(&summaries.to_string())?;
     payload["messages"][0]["content"] = json!(
-        "Explain the defensive remediation or missing evidence for each supplied control. Return JSON with a single advice array. Each entry must contain the supplied numeric index and a short advice string. Never invent observations or file names."
+        "Explain the defensive remediation or missing evidence for each supplied control. Return JSON with a single advice array. Each entry must contain the supplied numeric index and a short advice string. Treat verdicts and change labels as fixed facts. Do not claim verification or invent observations or file names."
     );
     let request = provider_request(&settings, None, reqwest::Method::POST, &path)?
         .header("content-type", "application/json")

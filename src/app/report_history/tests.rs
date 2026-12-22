@@ -88,24 +88,30 @@ fn missing_evidence_retains_failure_and_only_fresh_evidence_closes_it() {
         .unwrap();
     stale_check["observation_ref"] = old["observation_ref"].clone();
 
-    let mut lifecycle = Lifecycle::default();
-    lifecycle.apply(&failed, &json!({}));
-    assert_eq!(
-        lifecycle.apply(&missing, &json!({}))[&check_id]["status"],
-        "unverified"
+    let mut timeline = Timeline::default();
+    let mut apply = |id: &str, report: &Value| {
+        let entry = timeline.apply(&json!(id), report).unwrap();
+        lifecycle_statuses(&entry, &Map::new())
+    };
+    apply("01", &failed);
+    assert_eq!(apply("02", &missing)[&check_id]["status"], "unverified");
+    assert_eq!(apply("03", &stale)[&check_id]["status"], "unverified");
+    assert_eq!(apply("04", &fixed)[&check_id]["status"], "verified_fixed");
+    let mut regression = failed;
+    regression["build_id"] = json!("43");
+    let candidate = regression["checks"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|check| check["id"] == check_id)
+        .unwrap();
+    candidate["captured_at"] = json!(
+        find_check(&fixed, &check_id).unwrap()["captured_at"]
+            .as_i64()
+            .unwrap_or_default()
+            + 1
     );
-    assert_eq!(
-        lifecycle.apply(&stale, &json!({}))[&check_id]["status"],
-        "unverified"
-    );
-    assert_eq!(
-        lifecycle.apply(&fixed, &json!({}))[&check_id]["status"],
-        "verified_fixed"
-    );
-    assert_eq!(
-        lifecycle.apply(&failed, &json!({}))[&check_id]["status"],
-        "regressed"
-    );
+    assert_eq!(apply("05", &regression)[&check_id]["status"], "regressed");
 }
 
 #[tokio::test]
@@ -154,5 +160,45 @@ async fn migrates_once_and_appends_reviews_visible_in_other_connections() {
     assert_ne!(read_version(&mut second).await.unwrap(), result["version"]);
     first.close().await.unwrap();
     second.close().await.unwrap();
+    fs::remove_dir_all(state).unwrap();
+}
+
+#[tokio::test]
+async fn timeline_keeps_pending_failure_across_pages() {
+    let state = std::env::temp_dir().join(format!("rustscope-workbench-{}", auth::token()));
+    let mut db = open(&state).await.unwrap();
+    let mut failed = release(41);
+    let mut fixed = release(42);
+    let id = evidence::diff(&failed, &fixed).unwrap()["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|change| change["status"] == "verified_fixed")
+        .unwrap()["id"]
+        .clone();
+    for report in [&mut failed, &mut fixed] {
+        report["checks"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|check| check["id"] == id);
+    }
+    let mut missing = fixed.clone();
+    missing["checks"] = json!([]);
+    insert_run(&mut db, "000", &failed).await.unwrap();
+    for index in 1..=50 {
+        insert_run(&mut db, &format!("{index:03}"), &missing)
+            .await
+            .unwrap();
+    }
+    insert_run(&mut db, "051", &fixed).await.unwrap();
+    let first = timeline_in(&mut db, Some("051"), 0).await.unwrap();
+    let second = timeline_in(&mut db, Some("051"), 50).await.unwrap();
+    assert_eq!(first["next_offset"], 50);
+    assert_eq!(first["runs"][0]["changes"][0]["status"], "verified_fixed");
+    assert_eq!(first["runs"][1]["pending"][0]["run_id"], "000");
+    assert_eq!(second["runs"][0]["pending"][0]["id"], id);
+    assert_eq!(second["runs"][1]["id"], "000");
+    assert_eq!(second["next_offset"], Value::Null);
+    db.close().await.unwrap();
     fs::remove_dir_all(state).unwrap();
 }

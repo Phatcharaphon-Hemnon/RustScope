@@ -48,6 +48,8 @@ The evidence commands exit with `0` on completion and `2` on error. A triggered 
 | `history [--search TEXT] [--offset N] [--format text\|json]` | List local runs and discover IDs. |
 | `save RESULT [--format text\|json]` | Save a result file to the local ledger. |
 | `report [RUN] [--format text\|json]` | Read a saved assessment and any saved local advice. |
+| `timeline [RUN] [--offset N] [--format text\|json]` | Show up to 50 saved observations in the selected scope, newest first. Pin an explicit run ID to navigate pages. |
+| `coverage [RUN or RESULT] [--format text\|json]` | Explain which controls the report assessed, grouped by OWASP category and evidence source. |
 | `findings [RUN] [FILTERS] [--format text\|json]` | List selected check records, review decisions, and comparison state. |
 | `review CHECK_ID... --decision DECISION --author NAME --rationale NOTE [--review-date DATE] [--run RUN] [--format text\|json]` | Record a local review for one or more check IDs. `DATE` uses `YYYY-MM-DD`. |
 | `export [RUN] [FILTERS] [--format FORMAT] [--output FILE]` | Write a filtered report as `json`, `csv`, `html`, `markdown`, or `junit`. The format defaults to the saved export format or JSON. Omit `--output` to write to stdout. |
@@ -55,6 +57,10 @@ The evidence commands exit with `0` on completion and `2` on error. A triggered 
 | `policy [--mode standard\|hardcore] [--fail-on fail\|incomplete] [--min-severity LEVEL] [--local-model MODEL] [--export-format FORMAT] [--reset]` | Read or set shared workbench defaults. Use `--reset` to clear defaults. The command returns JSON. |
 
 For `findings` and `export`, use `--search TEXT`, `--verdict VALUE`, `--change VALUE`, `--decision VALUE`, `--severity LEVEL`, `--rule ID`, `--status VALUE`, or `--baseline RUN`. Filters combine. `--rule` uses the rule ID, such as `A02-02`. Verdicts include `pass`, `fail`, and `insufficient_evidence`. Change filters use comparison values such as `verified_fixed` or `not_comparable`. Status filters use lifecycle values such as `open`, `persistent`, `regressed`, or `unverified`.
+
+Timeline entries carry unresolved failures across missing or incompatible captures. A fresh comparison can verify a fix only under the same control and policy. The URL response checks also require the same endpoint, HTTP status and media kind. A login page that returns the same status and media type requires additional application evidence to identify it. A failed transport attempt appears as an error outside the saved observations.
+
+Reviews apply to the selected run ID. Use `--run RUN` to review the same capture after a new one arrives.
 
 Valid review decisions are `confirmed`, `false_positive`, `accepted_risk`, and `awaiting_verification`. Use the full check ID including the resource name.
 
