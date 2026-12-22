@@ -97,7 +97,11 @@ pub(super) async fn router(host: String) -> Result<Router> {
             get(|| async {
                 (
                     [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-                    concat!(include_str!("../../ui/src/tokens.css"), "\n", include_str!("web/app.css")),
+                    concat!(
+                        include_str!("../../ui/src/tokens.css"),
+                        "\n",
+                        include_str!("web/app.css")
+                    ),
                 )
             }),
         )
