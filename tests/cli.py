@@ -104,9 +104,7 @@ class MockProvider(http.server.BaseHTTPRequestHandler):
         self.server.requests.append((self.path, dict(self.headers), request))
         mode = self.server.mode
         if mode == "blocked":
-            assert self.server.gate.wait(2), "Test did not release the provider"
-        if mode == "delayed":
-            time.sleep(.5)
+            assert self.server.gate.wait(4), "Test did not release the provider"
         if mode == "retry":
             self.server.mode = "ok"
             return self.reply(503, {})
@@ -220,6 +218,15 @@ def run(state, server):
     assert not command(env, ["ls"], **viewer)
     command(env, ["project", "member", PROJECT, VIEWER, "viewer"], **owner)
     assert "viewer" in command(env, ["ls"], **viewer)
+    rename = ["project", "rename", PROJECT, "Renamed audit"]
+    command(env, rename, **viewer, success=False)
+    command(env, rename, **owner)
+    assert "Renamed audit" in command(env, ["ls"], **viewer)
+    remove = ["project", "remove-member", PROJECT, VIEWER]
+    command(env, remove, **viewer, success=False)
+    command(env, remove, **owner)
+    assert not command(env, ["ls"], **viewer)
+    command(env, ["project", "member", PROJECT, VIEWER, "viewer"], **owner)
     check_migration(state, env, owner)
 
     source = state / "report.json"
@@ -299,7 +306,22 @@ def run(state, server):
     assert server.requests[-1][2]["model"] == "override-model"
     assert server.requests[-1][2]["max_tokens"] == 1000
     assert json.loads(command(env, show, **owner))["ai_guidance"]["model"] == "override-model"
-    print("Passed Linux CLI provisioning, authorization, archive migration, import, redaction, caching, provider errors, timeout, regeneration, JSON and listener checks.")
+
+    bundle = Path(__file__).resolve().parents[1] / "examples" / "release-42.json"
+    snapshot = json.loads(subprocess.check_output(
+        [BINARY, "check", "--bundle", bundle, "--save", "--format", "json"], env=env, text=True))
+    history = json.loads(subprocess.check_output(
+        [BINARY, "history", "--format", "json"], env=env, text=True))
+    run_id = history["history"][0]["id"]
+    share = ["import", PROJECT, "--run", run_id]
+    command(env, share, **viewer, success=False)
+    shared = command(env, share, **owner).split(" · ", 1)[0]
+    assert shared.startswith("i:") and shared != REPORT
+    assert json.loads(command(env, ["show", PROJECT, shared, "--assessment"], **viewer)) == snapshot
+    assert json.loads(command(env, ["show", PROJECT, shared, "-j"], **viewer))["assessment"] == snapshot
+    assert "does not contain an assessment snapshot" in command(
+        env, ["show", PROJECT, REPORT, "--assessment"], **viewer, success=False)
+    print("Passed Linux CLI provisioning, authorization, archive migration, import, assessment sharing, redaction, caching, provider errors, timeout, regeneration, JSON and listener checks.")
 
 
 if __name__ == "__main__":

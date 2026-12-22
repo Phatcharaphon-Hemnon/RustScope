@@ -17,11 +17,8 @@ body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); 
 body.signed-in { display: grid; grid-template-columns: 15rem minmax(0, 1fr); }
 aside { display: flex; flex-direction: column; min-height: 100vh; background: var(--side); border-right: 1px solid var(--line); padding: 1.5rem 1rem; }
 a { color: var(--accent); text-underline-offset: .2em; }
-a.brand, nav a { text-decoration: none; }
-.brand { color: var(--text); font-size: 1.28rem; font-weight: 750; letter-spacing: -.025em; }
-.brand span { color: var(--accent); margin-right: .3rem; }
-nav { display: grid; gap: .32rem; margin: 2rem 0; }
-nav a { color: var(--muted); border-radius: .4rem; padding: .55rem .7rem; }
+nav { display: grid; gap: .32rem; margin: 0 0 2rem; }
+nav a { color: var(--muted); border-radius: .4rem; padding: .55rem .7rem; text-decoration: none; }
 nav a[aria-current="page"], nav a:hover { color: var(--text); background: var(--hover); }
 nav a[aria-current="page"] { box-shadow: inset .18rem 0 var(--accent); }
 .theme { margin-top: auto; }
@@ -34,7 +31,6 @@ p, pre, small { overflow-wrap: anywhere; }
 .muted, small { color: var(--muted); }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: .65rem; padding: 1.2rem; margin: 1rem 0; }
 .login { max-width: 27rem; margin: min(11vh, 5rem) auto; padding: 2rem; }
-.login .brand { margin-bottom: 1.25rem; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .85rem; }
 .grid > .panel { margin: 0; }
 .metric { display: block; font-size: 1.45rem; font-weight: 700; overflow-wrap: anywhere; }
@@ -50,6 +46,10 @@ button:hover:not(:disabled) { filter: brightness(1.12); }
 button:disabled { opacity: .65; cursor: wait; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 pre { white-space: pre-wrap; font: .9rem/1.5 ui-monospace, monospace; padding: .7rem; background: var(--field); border-radius: .4rem; }
+.table-scroll { overflow-x: auto; margin-top: 1rem; }
+table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+th, td { min-width: 7rem; border-bottom: 1px solid var(--line); padding: .55rem; text-align: start; vertical-align: top; overflow-wrap: anywhere; }
+th { background: var(--field); }
 .badge { border: 1px solid var(--line); border-radius: .25rem; font-size: .8rem; padding: .12rem .4rem; }
 ul { padding-inline-start: 1.3rem; }
 li { margin: .25rem 0; }

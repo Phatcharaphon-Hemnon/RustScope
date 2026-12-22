@@ -21,27 +21,44 @@ use std::{
     path::PathBuf,
 };
 
-const HELP: &str = "RustScope — security report interpretation
+const HELP: &str = "RustScope — check an HTTPS response or evaluate local evidence
 
 Usage:
   rustscope [-h | --help | -V | --version]
+  rustscope check HTTPS_URL [--bundle FILE] [--format json] [--junit FILE]
+  rustscope check --bundle FILE [--format json] [--mode standard|hardcore]
+                  [--local-model MODEL] [--fail-on fail|incomplete]
+                  [--min-severity LEVEL] [--junit FILE]
+  rustscope diff BEFORE AFTER [--format json]
+  rustscope next RESULT [--id CHECK_ID] [--format json]
+  rustscope bundle --manifest FILE [--evidence FILE]... [--output FILE]
+  rustscope viz [RESULT] [--baseline FILE] [--port PORT] [--no-open]
   rustscope account USER
+  rustscope account USER --password
   rustscope ls
   rustscope new PROJECT
   rustscope project member PROJECT USER viewer|reviewer
+  rustscope project rename PROJECT NAME
+  rustscope project remove-member PROJECT USER
   rustscope import PROJECT FILE
+  rustscope import PROJECT --run RUN
   rustscope run PROJECT
   rustscope history PROJECT
-  rustscope show PROJECT REPORT [-j]
+  rustscope show PROJECT REPORT [-j | --assessment]
   rustscope --connect [PROVIDER]
   rustscope providers
   rustscope provider add
   rustscope provider edit|remove|test|use PROFILE
   rustscope models PROFILE
   rustscope ai PROJECT REPORT [-r] [--provider PROFILE] [--model MODEL]
+               [--background [--port PORT]]
+  rustscope job status|cancel ID [--port PORT]
+  rustscope job list [--port PORT]
+  rustscope metrics [--port PORT]
   rustscope webapp [--port PORT]
 
-Use report IDs from history. Existing reports can be viewed without a provider.";
+Use report IDs from history. Existing reports can be viewed without a provider.
+Background jobs and metrics use a running viz workbench (port 3101 by default).";
 
 pub(super) fn startup(args: &[String]) -> bool {
     match args {
@@ -61,6 +78,7 @@ fn print_help() {
         println!("  {id} — {title}");
     }
     println!("Coverage is limited to available report evidence.");
+    super::workbench::print_help();
 }
 
 pub(super) async fn run() -> Result<()> {
@@ -69,16 +87,35 @@ pub(super) async fn run() -> Result<()> {
         return Ok(());
     }
     let args: Vec<_> = args.iter().map(String::as_str).collect();
+    if let [
+        command @ ("check" | "diff" | "next" | "bundle" | "viz" | "history" | "findings" | "review"
+        | "export" | "advise" | "save" | "report" | "policy"),
+        options @ ..,
+    ] = args.as_slice()
+        && (*command != "history" || options.first().is_none_or(|option| option.starts_with('-')))
+    {
+        match super::evidence_cli::run(command, options).await {
+            Ok(0) => return Ok(()),
+            Ok(code) => std::process::exit(code),
+            Err(error) => {
+                eprintln!("rustscope {command}: {}", clean(&format!("{error:#}")));
+                std::process::exit(2);
+            }
+        }
+    }
     match args.as_slice() {
         ["account", _]
+        | ["account", _, "--password"]
         | ["ls"]
         | ["new", _]
         | ["project", "member", _, _, _]
+        | ["project", "rename" | "remove-member", _, _]
         | ["import", _, _]
+        | ["import", _, "--run", _]
         | ["run", _]
         | ["history", _]
         | ["show", _, _]
-        | ["show", _, _, "-j"]
+        | ["show", _, _, "-j" | "--assessment"]
         | ["providers"]
         | ["provider", "add"]
         | ["provider", "edit" | "remove" | "test" | "use", _]
@@ -88,17 +125,46 @@ pub(super) async fn run() -> Result<()> {
         ["ai", _, _, flags @ ..] => {
             AnalysisOptions::parse(flags)?;
         }
-        ["webapp"] => return super::web::serve(3100).await,
+        ["job", "status" | "cancel", _, ..] | ["job", "list", ..] | ["metrics", ..] => {}
+        ["webapp"] => return super::viz::serve(None, None, 3100, false).await,
         ["webapp", "--port", port] => {
-            return super::web::serve(port.parse().context("Invalid port")?).await;
+            return super::viz::serve(None, None, port.parse().context("Invalid port")?, false)
+                .await;
         }
         _ => bail!("Invalid command. Run rustscope --help."),
     }
 
+    let workbench = match args.as_slice() {
+        ["job", operation @ ("status" | "cancel"), id, flags @ ..] => {
+            let action = if *operation == "status" {
+                "job"
+            } else {
+                "cancel_job"
+            };
+            Some((
+                workbench_port(flags)?,
+                serde_json::json!({"action":action,"id":id}),
+            ))
+        }
+        ["metrics", flags @ ..] => Some((
+            workbench_port(flags)?,
+            serde_json::json!({"action":"metrics"}),
+        )),
+        ["job", "list", flags @ ..] => {
+            Some((workbench_port(flags)?, serde_json::json!({"action":"jobs"})))
+        }
+        _ => None,
+    };
+
     let dir = state();
-    let _lock = lock_state(&dir)?;
     if let ["account", user] = args.as_slice() {
         return auth::add_account(&dir, user);
+    }
+    if let ["account", user, "--password"] = args.as_slice() {
+        let password = rpassword::prompt_password("New password: ")?;
+        let confirmation = rpassword::prompt_password("Confirm password: ")?;
+        ensure!(password == confirmation, "Passwords do not match");
+        return auth::create_account(&dir, user, &password);
     }
     let mut tty = Terminal::open()?;
     let user = tty.ask("Account: ")?;
@@ -107,8 +173,16 @@ pub(super) async fn run() -> Result<()> {
         auth::authenticate(&dir, &user, &password),
         "Invalid account or credential"
     );
-    drop(password);
-    let store = Store::open(&dir.join("rustscope.sqlite")).await?;
+    if let Some((port, action)) = workbench {
+        let response = super::web::command(&dir, &user, &password, port, action).await?;
+        println!("{response}");
+        return Ok(());
+    }
+    let password = matches!(args.as_slice(), ["ai", ..]).then_some(password);
+    let store = {
+        let _lock = lock_state(&dir)?;
+        Store::open(&dir.join("rustscope.sqlite")).await?
+    };
     match args.as_slice() {
         ["ls"] => {
             for (id, name, role) in store.projects_with_roles(&user).await? {
@@ -123,10 +197,24 @@ pub(super) async fn run() -> Result<()> {
             services::member(&store, &dir, &user, project, member, role).await?;
             println!("{member} is now a {role} on {project}");
         }
-        ["import", project, path] => {
+        ["project", "rename", project, name] => {
+            store.rename_project(&user, project, name).await?;
+            println!("Renamed {project}");
+        }
+        ["project", "remove-member", project, member] => {
+            store.remove_member(&user, project, member).await?;
+            println!("Removed {member} from {project}");
+        }
+        ["import", project, source @ ..] => {
             store.owner(&user, project).await?;
-            let path = PathBuf::from(path);
-            let report = tokio::task::spawn_blocking(move || Report::read(&path)).await??;
+            let report = match source {
+                ["--run", run] => Report::from_value(super::workbench::resolve(run).await?)?,
+                [path] => {
+                    let path = PathBuf::from(path);
+                    tokio::task::spawn_blocking(move || Report::read(&path)).await??
+                }
+                _ => unreachable!(),
+            };
             let title = clean(&report.title);
             let id = store.save_import(&user, project, report).await?;
             println!("i:{id} · {title}");
@@ -144,6 +232,7 @@ pub(super) async fn run() -> Result<()> {
                 project,
                 &format!("i:{id}"),
                 AnalysisOptions::default(),
+                None,
                 &mut tty,
             )
             .await?;
@@ -152,6 +241,14 @@ pub(super) async fn run() -> Result<()> {
             for (_, row) in services::history(&store, &user, project).await? {
                 println!("{row}");
             }
+        }
+        ["show", project, report, "--assessment"] => {
+            let exported = services::export(&store, &user, project, report).await?;
+            let assessment = exported
+                .get("assessment")
+                .filter(|value| value.is_object())
+                .context("This report does not contain an assessment snapshot")?;
+            println!("{}", serde_json::to_string_pretty(assessment)?);
         }
         ["show", project, report, ..] => {
             show(&store, &user, project, report, args.len() == 4).await?
@@ -163,6 +260,7 @@ pub(super) async fn run() -> Result<()> {
                 project,
                 report,
                 AnalysisOptions::parse(flags)?,
+                password.as_deref(),
                 &mut tty,
             )
             .await?
@@ -285,7 +383,7 @@ impl Terminal {
     }
 }
 
-fn clean(value: &str) -> String {
+pub(super) fn clean(value: &str) -> String {
     value
         .chars()
         .map(|c| {
@@ -529,11 +627,14 @@ async fn generate(
     project: &str,
     id: &str,
     options: AnalysisOptions<'_>,
+    password: Option<&str>,
     tty: &mut Terminal,
 ) -> Result<()> {
     let (report, legacy) = services::analysis_input(store, user, project, id).await?;
     if !options.replace && options.profile.is_none() && options.model.is_none() {
-        if let Some(saved) = store.analysis(user, project, id).await? {
+        if options.background.is_none()
+            && let Some(saved) = store.analysis(user, project, id).await?
+        {
             return display(id, &report, Some(&saved), false);
         }
         if let Some(legacy) = &legacy {
@@ -571,6 +672,27 @@ async fn generate(
         })?
         .eq_ignore_ascii_case("y")
     {
+        return Ok(());
+    }
+    if let Some(port) = options.background {
+        let response = super::web::command(
+            &state(),
+            user,
+            password.context("Background analysis requires credentials")?,
+            port,
+            serde_json::json!({
+                "action": "analyze",
+                "project": project,
+                "report": id,
+                "profile": options.profile,
+                "model": settings.model,
+                "destination": settings.endpoint,
+                "regenerate": options.replace || legacy.is_some(),
+                "background": true,
+            }),
+        )
+        .await?;
+        println!("{response}");
         return Ok(());
     }
     let analysis = services::generate(
@@ -709,11 +831,30 @@ struct AnalysisOptions<'a> {
     replace: bool,
     profile: Option<&'a str>,
     model: Option<&'a str>,
+    background: Option<u16>,
+}
+
+const WORKBENCH_PORT: u16 = 3101;
+
+fn workbench_port(args: &[&str]) -> Result<u16> {
+    match args {
+        [] => Ok(WORKBENCH_PORT),
+        ["--port", value] => parse_port(value),
+        _ => bail!("Expected optional --port PORT"),
+    }
+}
+
+fn parse_port(value: &str) -> Result<u16> {
+    let port = value.parse().context("Invalid port")?;
+    ensure!(port != 0, "Enter the workbench's listening port");
+    Ok(port)
 }
 
 impl<'a> AnalysisOptions<'a> {
     fn parse(mut args: &[&'a str]) -> Result<Self> {
         let mut options = Self::default();
+        let mut background = false;
+        let mut port = None;
         while !args.is_empty() {
             args = match args {
                 ["-r", rest @ ..] if !options.replace => {
@@ -728,9 +869,19 @@ impl<'a> AnalysisOptions<'a> {
                     options.model = Some(value);
                     rest
                 }
+                ["--background", rest @ ..] if !background => {
+                    background = true;
+                    rest
+                }
+                ["--port", value, rest @ ..] if port.is_none() => {
+                    port = Some(parse_port(value)?);
+                    rest
+                }
                 _ => bail!("Invalid analysis options"),
             };
         }
+        ensure!(background || port.is_none(), "--port requires --background");
+        options.background = background.then_some(port.unwrap_or(WORKBENCH_PORT));
         Ok(options)
     }
 }

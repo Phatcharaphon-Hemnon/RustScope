@@ -182,7 +182,7 @@ pub(super) fn structured(id: &str, report: &Report, analysis: Option<&Analysis>)
                 json!(finding.map_or("unclassified", |finding| finding.assessment_scope()));
         }
     }
-    json!({
+    let mut exported = json!({
         "report_id": id,
         "title": report.title,
         "coverage": report.coverage(),
@@ -201,7 +201,11 @@ pub(super) fn structured(id: &str, report: &Report, analysis: Option<&Analysis>)
         })).collect::<Vec<_>>(),
         "limitations": INSUFFICIENT,
         "ai_guidance": guidance,
-    })
+    });
+    if let Some(assessment) = &report.assessment {
+        exported["assessment"] = assessment.clone();
+    }
+    exported
 }
 
 pub(super) async fn export(store: &Store, user: &str, project: &str, id: &str) -> Result<Value> {

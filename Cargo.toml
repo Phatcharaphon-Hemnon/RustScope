@@ -3,6 +3,10 @@ name = "rustscope"
 version = "0.1.0"
 edition = "2024"
 
+[[example]]
+name = "demo-app"
+path = "examples/demo-app/main.rs"
+
 [dependencies]
 anyhow = "1"
 axum = "0.8"

@@ -114,6 +114,7 @@ function signIn() {
   const form = view.querySelector("form");
   form.addEventListener("submit", async event => {
     event.preventDefault();
+    if (window.frameElement?.inert) return;
     const submit = form.querySelector("button");
     const values = Object.fromEntries(new FormData(form));
     submit.disabled = true;
@@ -218,6 +219,16 @@ async function projects() {
     const reportFile = field(upload, "Report file", input("file"));
     reportFile.required = true;
     reportFile.accept = ".json,application/json";
+    if (typeof window.parent.currentAssessment === "function") {
+      importer.append(button("Share current workbench run", async () => {
+        const assessment = window.parent.currentAssessment();
+        if (!assessment) throw new Error("Select a completed run in the workbench first.");
+        const name = workspace.projects.find(([key]) => key === id)[1];
+        if (!window.confirm(`Share build ${assessment.build_id} with all members of ${name}?`)) return;
+        const result = await api("import", {project: id, data: assessment});
+        openReport(id, result.report);
+      }));
+    }
   }
   const membership = section("Members");
   for (const [user, role] of data.members) {
@@ -281,6 +292,45 @@ function textExport(value, depth = 0) {
   }).join("");
 }
 
+function renderAssessment(data) {
+  const {assessment} = data;
+  const panel = section("Assessment checks");
+  panel.append(element("p", `${assessment.project} · ${assessment.environment} · Build ${assessment.build_id}`, "muted"));
+  const actions = element("div", undefined, "row");
+  if (typeof window.parent.openAssessment === "function") {
+    actions.append(button("Open in workbench", () => window.parent.openAssessment(assessment)));
+  }
+  actions.append(button("Download assessment JSON", () => download(
+    data.report_id + "-assessment.json", JSON.stringify(assessment, null, 2), "application/json")));
+  panel.append(actions);
+  const scroll = element("div", undefined, "table-scroll");
+  scroll.tabIndex = 0;
+  scroll.setAttribute("role", "region");
+  scroll.setAttribute("aria-label", "Assessment checks table");
+  const table = element("table");
+  const columns = ["Check ID", "Resource", "Verdict", "Severity", "Reason", "Expected", "Observed",
+    "Evidence references", "Source", "Remediation", "Verification"];
+  const header = element("tr");
+  for (const column of columns) {
+    const cell = element("th", column);
+    cell.scope = "col";
+    header.append(cell);
+  }
+  table.createTHead().append(header);
+  const rows = table.createTBody();
+  for (const check of assessment.checks ?? []) {
+    const row = rows.insertRow();
+    for (const value of [check.id, check.resource,
+      check.verdict === "insufficient_evidence" ? "Not assessed" : check.verdict,
+      check.severity, check.reason, check.expected, check.observed,
+      check.evidence_refs?.join(", "), check.location, check.fix, check.verify]) {
+      row.append(element("td", value && typeof value === "object" ? JSON.stringify(value) : value ?? ""));
+    }
+  }
+  scroll.append(table);
+  panel.append(scroll);
+}
+
 function renderReport(data) {
   const recorded = section(data.title || `Report ${data.report_id}`);
   const actions = element("div", undefined, "row");
@@ -290,6 +340,7 @@ function renderReport(data) {
     button("AI Analysis", () => { location.hash = "#analysis"; })
   );
   recorded.append(actions);
+  if (data.assessment) renderAssessment(data);
   if (data.coverage) {
     const coverage = data.coverage;
     recorded.append(element("p", `${coverage.findings_with_evidence}/${coverage.recorded_findings} findings have supporting evidence · ${coverage.findings_with_recorded_severity} have recorded severity`, "muted"));
@@ -381,6 +432,31 @@ function renderReport(data) {
 }
 
 async function reports(analyze = false) {
+  if (analyze) {
+    const panel = section("Analysis jobs");
+    const jobs = element("ul");
+    async function loadJobs() {
+      const items = await api("jobs");
+      jobs.replaceChildren();
+      if (!items.length) jobs.append(element("li", "No recent analysis jobs."));
+      for (const job of items) {
+        const row = element("li");
+        row.append(element("span", `${job.project} · ${job.report} · ${job.phase} `));
+        const ref = element("code", job.id);
+        row.append(ref);
+        if (job.error) row.append(element("p", job.error, "error"));
+        if (job.phase === "pending" || job.phase === "running") {
+          row.append(button("Cancel", async () => {
+            await api("cancel_job", {id: job.id});
+            await loadJobs();
+          }));
+        }
+        jobs.append(row);
+      }
+    }
+    panel.append(button("Refresh jobs", loadJobs), jobs);
+    loadJobs().catch(handle);
+  }
   if (!workspace.projects.length) {
     view.append(element("p", "Create a project and import a report first."));
     return;
@@ -613,4 +689,10 @@ theme.addEventListener("change", () => {
   applyTheme(theme.value);
 });
 window.addEventListener("hashchange", () => render().catch(handle));
-refresh().catch(error => { if (error.status === 401) signIn(); else handle(error); });
+window.addEventListener("message", event => {
+  if (event.origin === location.origin && event.source === window.parent &&
+    event.data === "refresh-projects" && workspace) refresh().catch(handle);
+});
+if (sessionStorage.getItem("rustscope-session")) {
+  refresh().catch(error => { if (error.status === 401) signIn(); else handle(error); });
+} else signIn();

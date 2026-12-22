@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 
-from cli import API_KEY, BINARY, MODEL, PRIVATE, MockProvider
+from cli import API_KEY, BINARY, MODEL, PRIVATE, MockProvider, command
 
 
 def run(state, provider):
@@ -26,9 +26,11 @@ def run(state, provider):
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
     try:
         assert select.select([process.stdout], [], [], 12)[0], "No web startup message"
-        origin = process.stdout.readline().strip().rsplit(" ", 1)[-1]
+        workbench = process.stdout.readline().strip()
+        origin = workbench.rsplit("/", 2)[0]
         assert origin.startswith("http://127.0.0.1:"), origin
         host = origin.removeprefix("http://")
+        port = host.rsplit(":", 1)[1]
         proofs = {}
 
         def call(action=None, *, cookie=None, expected=200, site=origin, authority=None, path="/api", **fields):
@@ -54,17 +56,18 @@ def run(state, provider):
             finally:
                 conn.close()
 
-        for path, expected in (("/", b"AI Analysis"), ("/app.js", b"async function api"), ("/app.css", b"color-scheme")):
+        for path, expected in (("/projects", b"AI Analysis"), ("/app.js", b"async function api"), ("/app.css", b"color-scheme")):
             asset, headers = call(path=path)
             assert expected in asset
-            assert "frame-ancestors 'none'" in headers["Content-Security-Policy"]
+            assert "frame-ancestors 'self'" in headers["Content-Security-Policy"]
         conn = http.client.HTTPConnection(host, timeout=10)
         conn.request("GET", "/app.js", headers={"Accept-Encoding":"gzip"})
         compressed = conn.getresponse()
         assert compressed.headers["Content-Encoding"] == "gzip"
         assert b"async function api" in gzip.decompress(compressed.read())
         conn.close()
-        call(path="/", authority="untrusted.example", expected=403)
+        call(path="/projects", authority="untrusted.example", expected=403)
+        call("ticket", path="/api/cli", id="0" * 32, expected=401)
         call("login", user="owner", password=owner, site="https://other.example", expected=403)
         call("dashboard", expected=401)
         call("login", user="owner", password="incorrect", expected=401)
@@ -76,11 +79,11 @@ def run(state, provider):
         session, headers = call("login", user="viewer", password=viewer)
         viewer_cookie = headers["Set-Cookie"].split(";")[0]
         proofs[viewer_cookie] = session["session_proof"]
-        locked = subprocess.run([BINARY, "account", "blocked"], capture_output=True, env=env)
-        assert locked.returncode and b"locked" in locked.stderr
+        subprocess.run([BINARY, "account", "while-running"], capture_output=True, env=env, check=True)
         call("create", cookie=cookie, project="workspace", site="https://untrusted.example", expected=403)
         call("create", cookie=cookie, project="workspace")
         call("rename", cookie=cookie, project="workspace", name="Audit workspace")
+        assert "Audit workspace" in command(env, ["ls"], user="owner", password=owner)
         call("project", cookie=viewer_cookie, project="workspace", expected=400)
         call("member", cookie=cookie, project="workspace", user="viewer", role="reviewer")
         call("member", cookie=viewer_cookie, project="workspace", user="viewer", role="viewer", expected=400)
@@ -106,7 +109,7 @@ def run(state, provider):
 
         endpoint = env["RUSTSCOPE_WEB_PROVIDER_ORIGINS"] + "/v1"
         settings = dict(provider="openai-compatible", endpoint=endpoint, model=MODEL,
-                        timeout_seconds=1, max_output_tokens=1000, temperature=0.2)
+                        timeout_seconds=5, max_output_tokens=1000, temperature=0.2)
         call("save_profile", cookie=cookie, name="local", settings=settings, key=API_KEY, edit=False)
         call("save_profile", cookie=cookie, name="local", settings={**settings, "max_output_tokens": 1200},
              key=None, edit=True)
@@ -157,27 +160,38 @@ def run(state, provider):
             raise AssertionError("Job did not reach expected phase")
 
         before = len(provider.requests)
-        provider.mode = "delayed"
+        provider.mode = "blocked"
+        provider.gate = threading.Event()
         pending = analysis | {"background": True, "regenerate": True}
-        job = call("analyze", cookie=cookie, **pending)[0]["job"]
-        duplicate = call("analyze", cookie=cookie, **pending)[0]["job"]
-        assert job == duplicate
-        call("job", cookie=viewer_cookie, id=job, expected=400)
-        call("cancel_job", cookie=viewer_cookie, id=job, expected=400)
-        for _ in range(30):
-            if len(provider.requests) > before:
-                break
-            time.sleep(.01)
-        assert len(provider.requests) == before + 1
-        call("cancel_job", cookie=cookie, id=job)
-        assert wait_for(job)["phase"] == "cancelled"
-        assert call("report", cookie=cookie, project="workspace", report=ref)[0] == generated
+        try:
+            job = json.loads(command(env, ["ai", "workspace", ref, "-r", "--model", "override-model",
+                                          "--background", "--port", port],
+                                     (("Regenerate saved guidance? [y/N] ", "y"),),
+                                     user="owner", password=owner))["job"]
+            duplicate = call("analyze", cookie=cookie, **pending)[0]["job"]
+            assert job == duplicate
+            assert call("jobs", cookie=cookie)[0][0]["id"] == job
+            assert call("jobs", cookie=viewer_cookie)[0] == []
+            call("job", cookie=viewer_cookie, id=job, expected=400)
+            call("cancel_job", cookie=viewer_cookie, id=job, expected=400)
+            for _ in range(30):
+                if len(provider.requests) > before:
+                    break
+                time.sleep(.01)
+            assert len(provider.requests) == before + 1
+            command(env, ["job", "cancel", job, "--port", port], user="owner", password=owner)
+            assert wait_for(job)["phase"] == "cancelled"
+            assert call("report", cookie=cookie, project="workspace", report=ref)[0] == generated
+        finally:
+            provider.gate.set()
 
         provider.mode = "stream"
         stream = pending | {"model": "stream-model"}
         job = call("analyze", cookie=cookie, **stream)[0]["job"]
         completed = wait_for(job)
         assert completed["phase"] == "completed" and completed["received_bytes"] > 0, completed
+        assert json.loads(command(env, ["job", "status", job, "--port", port],
+                                  user="owner", password=owner)) == completed
         latest = call("report", cookie=cookie, project="workspace", report=ref)[0]
         assert latest["ai_guidance"]["usage"] == {"input": 21, "output": 31}
         provider.mode = "truncated"
@@ -209,6 +223,7 @@ def run(state, provider):
         assert cached["ai_guidance"] == generated["ai_guidance"]
         assert len(provider.requests) == count
         stats = call("metrics", cookie=cookie)[0]["analysis"]
+        assert json.loads(command(env, ["metrics", "--port", port], user="owner", password=owner))["analysis"] == stats
         assert stats["cache_hits"] >= 2 and stats["cancelled"] == 1 and stats["failed"] >= 2
         assert stats["input_tokens"] == 21 and stats["output_tokens"] == 31
 

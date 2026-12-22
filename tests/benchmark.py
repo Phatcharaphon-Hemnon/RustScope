@@ -59,7 +59,8 @@ def run(state, mock):
     proc = subprocess.Popen([BINARY, "webapp", "--port", "0"], env=env, text=True,
                             stdout=subprocess.PIPE)
     try:
-        origin = proc.stdout.readline().strip().rsplit(" ", 1)[-1]
+        workbench = proc.stdout.readline().strip()
+        origin = workbench.rsplit("/", 2)[0]
         assert origin.startswith("http://127.0.0.1:"), origin
         host = origin.removeprefix("http://")
         headers = {"Origin": origin, "Content-Type": "application/json"}

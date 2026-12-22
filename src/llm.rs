@@ -652,6 +652,25 @@ fn provider_request(
     Ok(request)
 }
 
+pub(crate) async fn local_review(model: &str, summaries: &Value) -> Result<Value> {
+    let settings = Settings::defaults(Provider::Ollama, model.to_owned());
+    let endpoint = settings.validate()?;
+    ensure!(
+        matches!(endpoint.host(), Some(url::Host::Ipv4(ip)) if ip.is_loopback())
+            || matches!(endpoint.host(), Some(url::Host::Ipv6(ip)) if ip.is_loopback()),
+        "Local review requires a numeric loopback address"
+    );
+    let (path, mut payload) = settings.request(&summaries.to_string())?;
+    payload["messages"][0]["content"] = json!(
+        "Explain the defensive remediation or missing evidence for each supplied control. Return JSON with a single advice array. Each entry must contain the supplied numeric index and a short advice string. Never invent observations or file names."
+    );
+    let request = provider_request(&settings, None, reqwest::Method::POST, &path)?
+        .header("content-type", "application/json")
+        .body(payload.to_string());
+    let response = body(send(request).await?, 256 * 1024).await?;
+    Ok(serde_json::from_str(&settings.response_text(&response))?)
+}
+
 pub(crate) async fn models(settings: &Settings, key: Option<&str>) -> Result<Vec<String>> {
     let (path, list, field) = match settings.provider {
         Provider::OpenAi | Provider::Anthropic => ("v1/models", "data", "id"),
@@ -777,6 +796,7 @@ mod tests {
             "findings":[{"finding":1,"risk_explanation":"Risk","recommended_remediation":"Fix"}]})
         .to_string();
         let report = Report {
+            assessment: None,
             title: "Local only".into(),
             http_responses: Vec::new(),
             findings: vec![Finding {

@@ -1,0 +1,1285 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Evidence workbench · RustScope</title>
+  <style>
+    :root{color-scheme:light;--navy:#101e36;--ink:#152741;--muted:#53637a;--line:#dae2ed;--wash:#f3f6fa;--paper:white;--blue:#234d96;--bad:#a11e39;--warn:#80540b;--good:#176a50}
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--wash);color:var(--ink);font:14px/1.5 system-ui,sans-serif}
+    header{background:var(--navy);color:white}
+    .container{max-width:1500px;padding:0 clamp(16px,3.5vw,56px);margin:auto}
+    .bar{display:flex;align-items:center;gap:14px;min-height:61px}
+    .bar strong{font-size:1.13rem;letter-spacing:-.02em}
+    .bar nav{display:flex;gap:4px;margin-left:auto;align-self:stretch}
+    .bar nav button{border:0;border-radius:0;padding:8px clamp(9px,2vw,20px);color:#c1cfe4;background:transparent;border-bottom:3px solid transparent}
+    .bar nav button[aria-pressed="true"]{color:white;border-bottom-color:#8fbbf2;box-shadow:none;background:#ffffff0d}
+    .bar nav button:hover{color:white;background:#ffffff16}
+    #projects{width:100%;height:calc(100dvh - 132px);border:0;display:block}
+    #projects[inert]{pointer-events:none;opacity:.65}
+    #account-panel{padding-block:10px}
+    #check-panel.flow>*+*,#check-form.flow>*+*{margin-top:8px}
+    #check-form .run-actions{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+    #check-form .run-actions p{margin:0}
+    #check-form>p{margin-bottom:0}
+    #check-panel details{padding-top:6px}
+    #check-panel .intake{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+    #check-options{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+    #bundle-form{max-width:700px}
+    .release-head{padding:12px 0;border-bottom:1px solid var(--line)}
+    .page-tools{display:flex;gap:8px;align-items:center;margin-top:8px}
+    details[open]>summary{margin-bottom:8px}
+    #detail,#comparison,.meta details{overflow-x:auto}
+    td,th{overflow-wrap:anywhere}
+    .bar svg{flex:none}
+    main.container{padding-top:24px;padding-bottom:55px}
+    .release-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap}
+    #release{margin:8px 0 0;overflow-wrap:anywhere}
+    .release-actions{display:flex;gap:9px;align-items:flex-end;flex-wrap:wrap}
+    .release-actions details{position:relative;margin:0;padding:0;border:0}
+    .release-actions summary{border:1px solid #aebbd0;border-radius:7px;background:white;padding:7px 11px}
+    #report-history{width:clamp(190px,21vw,320px)}
+    #saved-baseline{width:clamp(168px,19vw,245px)}
+    #files{display:grid;gap:12px;padding:16px;position:absolute;z-index:2;right:0;top:calc(100% + 6px);width:min(320px,calc(100vw - 32px));box-shadow:0 8px 24px #0002}
+    h1,h2,h3,p{margin:0 0 10px}
+    h1{font-size:clamp(1.7rem,3vw,2.4rem);line-height:1.12;letter-spacing:-.04em;margin:0;overflow-wrap:anywhere}
+    h2{font-size:1.12rem;line-height:1.3}
+    h3{font-size:1rem}
+    small,.muted{color:var(--muted)}
+    .panel{background:var(--paper);border:1px solid var(--line);border-radius:11px;padding:17px;min-width:0}
+    .flow>*+*{margin-top:16px}
+    .row{display:flex;gap:12px;flex-wrap:wrap;align-items:end}
+    .spread{justify-content:space-between}
+    label{display:grid;gap:4px;font-weight:600;font-size:.85rem}
+    input,select,textarea,button{font:inherit;color:inherit;min-width:0}
+    input,select,textarea{border:1px solid #aebbd0;border-radius:6px;padding:6px 8px;background:white;width:100%}
+    button{cursor:pointer;border:1px solid #aebbd0;border-radius:6px;background:white;padding:6px 10px;font-weight:600;text-align:left}
+    button:hover{background:#eaf0fa}
+    button:disabled{cursor:default;opacity:.55}
+    :focus-visible{outline:3px solid #3868bb;outline-offset:2px}
+    .primary{background:var(--blue);border-color:var(--blue);color:white}
+    .primary:hover{background:#183f84}
+    .metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(95px,1fr));gap:8px}
+    .metric{background:#f6f8fc;padding:10px 12px;border:1px solid var(--line);border-top:2px solid currentColor;font-size:.8rem}
+    .meta{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:start}
+    .meta details{flex:1 1 220px;margin:0}
+    .metric strong{font-size:1.6rem;display:block;font-variant-numeric:tabular-nums;line-height:1.15}
+    .metric span{display:block;margin-top:5px}
+    button[aria-pressed="true"]{border-color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue);background:#eaf0fa}
+    .fail,.new,.persistent,.lost,.regressed{color:var(--bad)}
+    .pass,.verified_fixed{color:var(--good)}
+    .insufficient_evidence,.not_comparable,.unverified{color:var(--warn)}
+    .chip{display:inline-flex;align-items:center;border-radius:5px;background:#edf2f9;font-size:.75rem;font-weight:650;padding:2px 7px}
+    .chip.fail,.chip.new,.chip.persistent,.chip.regressed{background:#fcecf0}
+    .chip.pass,.chip.verified_fixed{background:#e7f6ee}
+    .chip.insufficient_evidence,.chip.not_comparable,.chip.unverified{background:#fff2d9}
+    .controls{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+    .control{display:grid;gap:4px;align-content:start;overflow-wrap:anywhere;padding:8px 10px;border-color:var(--line)}
+    .control code{font-size:.78rem;color:var(--blue)}
+    .control small{font-size:.73rem;font-weight:500}
+    .workspace{display:grid;grid-template-columns:minmax(245px, .72fr) minmax(0,1.65fr);gap:16px;align-items:start}
+    .search{flex:1 1 220px}
+    #checks{max-height:68vh;overflow:auto;padding:3px}
+    #checks button{display:block;width:100%;margin:5px 0;background:white;padding:9px;border-color:var(--line)}
+    #checks button:hover{background:#f3f6fb}
+    #checks button[aria-pressed="true"]{background:#eaf1fc;border-color:var(--blue)}
+    #checks .chip{margin:5px 5px 0 0}
+    #checks summary{font-size:.8rem;color:var(--muted)}
+    .item{font-weight:650;overflow-wrap:anywhere}
+    .item-meta{display:block}
+    details{border-top:1px solid var(--line);padding-top:8px;margin-top:10px}
+    summary{cursor:pointer;font-weight:650;overflow-wrap:anywhere}
+    pre,code,td{overflow-wrap:anywhere}
+    pre{white-space:pre-wrap;margin:0;background:var(--wash);padding:9px;border-radius:6px}
+    table{border-collapse:collapse;width:100%;font-size:.88rem}
+    th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+    th{background:#edf2f8;color:var(--muted);font-weight:650}
+    tr:last-child td{border-bottom:0}
+    td.changed{background:#fff2d9;color:#684409}
+    td.added{background:#e7f6ee;color:var(--good)}
+    td.removed{background:#fcecf0;color:var(--bad)}
+    td:last-child.changed,td:last-child.added,td:last-child.removed{font-weight:650}
+    .slate{background:#f8fafe;border:1px solid var(--line);padding:13px;border-radius:8px;overflow-wrap:anywhere}
+    .slate>*+*{margin-top:8px}
+    .slate h3,.slate p,.panel-heading h2{margin-bottom:0}
+    .detail-head{align-items:start}
+    .detail-head h2{font-size:1.3rem;margin:0}
+    .detail-head code{color:var(--muted)}
+    .detail-head button{font-size:.8rem}
+    .gap{background:#fff7e7;border:1px solid #e8cf9f;padding:9px 10px;border-radius:5px}
+    #advice-form,#history-search-form{position:absolute;right:0;top:calc(100% + 6px);z-index:2;width:min(280px,calc(100vw - 32px));box-shadow:0 8px 24px #0002}
+    .columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+    .error{color:var(--bad);font-weight:600}
+    #run-error,#message{padding:9px 12px;background:white;border:1px solid var(--line);border-radius:7px;overflow-wrap:anywhere}
+    ul{margin:6px 0;padding-left:20px}
+    [hidden]{display:none!important}
+    @media(max-width:1000px){.controls{grid-template-columns:repeat(3,minmax(0,1fr))}}
+    @media(max-width:720px){.workspace,.columns,#check-panel .intake{grid-template-columns:1fr}#checks{max-height:42vh}.controls,#check-options{grid-template-columns:repeat(2,minmax(0,1fr))}}
+    @media(max-width:440px){#files,#advice-form,#history-search-form{left:0;right:auto}.bar{gap:7px}.bar strong{font-size:1rem}.bar nav button{padding-inline:7px}}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container bar">
+      <svg width="26" height="30" viewBox="0 0 26 30" fill="none" aria-hidden="true">
+        <path d="M13 2 24 6v8c0 6-4.7 11-11 14C6.7 25 2 20 2 14V6l11-4Z" stroke="#8fbbf2" stroke-width="1.5"/>
+        <path d="m7.5 14.5 3.5 3.5 7.5-8" stroke="#f0f6ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <strong>RustScope</strong>
+      <nav aria-label="Workspace">
+        <button type="button" id="checks-tab" aria-controls="report-workspace" aria-pressed="true">Workbench</button>
+        <button type="button" id="projects-tab" aria-controls="project-workspace" aria-pressed="false">Projects</button>
+      </nav>
+    </div>
+  </header>
+  <section id="project-workspace" hidden>
+    <div class="container" id="account-panel">
+      <details>
+        <summary>Create a local account</summary>
+        <form id="account-form" class="row">
+          <label>Username<input id="account-user" autocomplete="username" required></label>
+          <label>Password<input id="account-password" type="password" autocomplete="new-password" required></label>
+          <button type="submit">Create account</button>
+          <small id="account-status" role="status" aria-live="polite"></small>
+        </form>
+      </details>
+    </div>
+    <iframe id="projects" title="RustScope projects"></iframe>
+  </section>
+  <main class="container flow" id="report-workspace">
+    <section class="panel flow" id="check-panel" aria-labelledby="check-heading">
+      <div class="panel-heading"><h2 id="check-heading">Run a check</h2></div>
+      <form id="check-form" class="flow">
+        <div class="intake">
+          <label>Authorized HTTPS URL<input id="check-url" type="url" inputmode="url" placeholder="https://example.com/" autocomplete="off"></label>
+          <label>Sanitized evidence bundle<input id="check-bundle" type="file" accept=".json,application/json"></label>
+        </div>
+        <p class="muted">Use a URL, a bundle, or both. A URL check makes one HTTPS request. Application controls use evidence from the bundle.</p>
+        <div class="run-actions">
+          <button type="submit" class="primary">Run check</button>
+          <p id="check-status" role="status" aria-live="polite" hidden></p>
+        </div>
+        <details id="advanced">
+          <summary>CI gate and review options</summary>
+          <div id="check-options">
+            <label>CI gate<select id="check-gate"><option value="">Off</option><option value="fail">Failures</option><option value="incomplete">Failures and coverage gaps</option></select></label>
+            <label>Minimum severity<select id="check-severity"></select></label>
+            <label>Mode<select id="check-mode"><option value="standard">Standard</option><option value="hardcore">Hardcore</option></select></label>
+            <label>Local model<input id="check-model" type="text" autocomplete="off" placeholder="Optional Ollama model"></label>
+          </div>
+          <div class="page-tools">
+            <label>Preferred export format<select id="preferred-format"></select></label>
+            <button type="button" id="load-defaults">Load defaults</button>
+            <button type="button" id="save-defaults">Save defaults</button>
+          </div>
+          <p id="policy-status" role="status" aria-live="polite" hidden></p>
+        </details>
+      </form>
+      <details>
+        <summary>Assemble an evidence bundle</summary>
+        <form id="bundle-form" class="flow">
+          <div class="intake">
+            <label>Manifest file<input id="manifest" type="file" accept=".json,application/json" required></label>
+            <label>Observation files · optional<input id="observations" type="file" accept=".json,application/json" multiple></label>
+          </div>
+          <button type="submit">Download bundle</button>
+          <p id="bundle-status" role="status" aria-live="polite" hidden></p>
+        </form>
+      </details>
+    </section>
+    <section class="release-head" aria-label="Release">
+      <div><h1 id="title">Evidence workbench</h1><p class="muted" id="release">Open an evaluated result to review its evidence.</p></div>
+      <div class="release-actions">
+        <button type="button" id="save-report" hidden>Save to history</button>
+        <details id="advice-picker" hidden>
+          <summary>Local model review</summary>
+          <form class="panel flow" id="advice-form">
+            <label>Ollama model<input id="advice-model" autocomplete="off" required></label>
+            <button type="submit">Request advice</button>
+          </form>
+        </details>
+        <div id="history-control" hidden>
+          <label>Report history<select id="report-history"></select></label>
+          <div class="page-tools" id="history-pages" hidden><button id="history-previous" type="button">Previous</button><small id="history-count"></small><button id="history-next" type="button">Next</button></div>
+        </div>
+        <details id="history-search-picker" hidden>
+          <summary>Search reports</summary>
+          <form class="panel flow" id="history-search-form">
+            <label>Search saved evidence<input id="history-search" type="search" placeholder="Check ID, name, or reference"></label>
+            <div class="row"><button type="submit">Search</button><button id="clear-history-search" type="button">Clear</button></div>
+          </form>
+        </details>
+        <details id="file-picker">
+          <summary>Open files</summary>
+          <form class="panel" id="files">
+            <label>Result file<input type="file" id="result-file" accept=".json,application/json" required></label>
+            <label>Baseline file · optional<input type="file" id="baseline-file" accept=".json,application/json"></label>
+            <button class="primary" type="submit">Open results</button>
+          </form>
+        </details>
+      </div>
+    </section>
+    <p id="run-error" class="error" role="status" hidden></p>
+    <p id="message" role="status" aria-live="polite" hidden></p>
+    <section class="panel row spread" id="migration" hidden><span>This browser has legacy review decisions for this report.</span><button id="migrate" type="button">Import browser reviews</button></section>
+    <div id="workbench" class="flow" hidden>
+      <section class="panel flow" aria-labelledby="summary-heading">
+        <div class="row spread panel-heading">
+          <div><h2 id="summary-heading">Release summary</h2><small id="coverage-count"></small></div>
+          <div class="row">
+            <label id="saved-baseline-control" hidden>Compare with<select id="saved-baseline"></select></label>
+            <button type="button" id="download-run">Download run JSON</button>
+          </div>
+        </div>
+        <div class="metrics" id="metrics"></div>
+        <div id="gate"></div>
+        <div class="meta">
+          <details><summary>Coverage by category and rule</summary><div id="coverage"></div></details>
+          <details><summary>Evidence consistency and review</summary><div id="review"></div></details>
+          <details><summary>Capture metadata</summary><div id="capture"></div></details>
+          <details id="unverified-history" hidden><summary>Open history without current evidence</summary><div></div></details>
+        </div>
+      </section>
+      <section class="panel flow" aria-labelledby="controls-heading">
+        <div class="row spread panel-heading"><h2 id="controls-heading">Control coverage</h2><small>OWASP Top 10:2025</small></div>
+        <div class="controls" id="controls"></div>
+      </section>
+      <section class="panel flow" aria-labelledby="filters-heading">
+        <div class="row spread panel-heading"><h2 id="filters-heading">Filter checks</h2><button id="reset">Clear filters</button></div>
+        <div class="row">
+          <label class="search">Search evidence<input type="search" id="search" placeholder="Check, evidence, reference, or note"></label>
+          <label>Verdict<select id="verdict"></select></label>
+          <label>Change<select id="change"></select></label>
+          <label>Severity<select id="severity"></select></label>
+          <label>Decision<select id="decision-filter"></select></label>
+          <label>Lifecycle<select id="lifecycle-filter"></select></label>
+          <label>Sort<select id="sort"><option value="severity">Severity</option><option value="id">Check ID</option></select></label>
+          <label>Group<select id="group"><option value="rule">Rule</option><option value="setting">Effective setting</option><option value="none">None</option></select></label>
+        </div>
+      </section>
+      <div class="workspace">
+        <section class="panel flow" aria-labelledby="checks-heading">
+          <div class="row spread panel-heading"><h2 id="checks-heading">Checks</h2><small id="count"></small></div>
+          <div id="checks"></div>
+          <details><summary>Action queue</summary><div id="queue"></div></details>
+          <details><summary>Export filtered checks</summary><div class="row"><label>Format<select id="export-format"><option value="json">JSON</option><option value="csv">CSV</option><option value="markdown">Markdown</option><option value="html">HTML</option><option value="junit">JUnit</option></select></label><button type="button" id="export">Download</button></div></details>
+          <details><summary>Bulk triage</summary><div id="bulk"></div></details>
+        </section>
+        <section class="panel flow" id="detail" aria-label="Selected check"></section>
+      </div>
+      <section class="panel flow" aria-labelledby="comparison-heading">
+        <h2 id="comparison-heading">Compare records</h2>
+        <div class="columns">
+          <label>Left record<select id="left-record"></select></label>
+          <label>Right record<select id="right-record"></select></label>
+        </div>
+        <div id="comparison"></div>
+      </section>
+    </div>
+  </main>
+  <script>
+    'use strict';
+    const byId = id => document.getElementById(id);
+    const labels = {pass:'Passed', fail:'Failed', insufficient_evidence:'Not assessed',
+      new:'New failure', persistent:'Persistent', verified_fixed:'Verified fixed',
+      not_comparable:'Not comparable', unchanged:'Unchanged', regressed:'Regressed', unverified:'Unverified',
+      edit_setting:'Edit setting', inspect_source:'Inspect source', collect_evidence:'Collect evidence',
+      confirmed:'Confirmed', false_positive:'False positive', accepted_risk:'Accepted risk',
+      awaiting_verification:'Awaiting verification', reopen:'Review reopened', unreviewed:'Unreviewed',
+      policy_satisfied:'The captured evidence satisfies policy.',
+      policy_violation:'The captured evidence violates policy.',
+      missing_capture:'No capture was recorded for this control.',
+      stale_capture:'The available capture is from a different build or revision.',
+      ambiguous_capture:'The available captures do not identify one current record.',
+      incomplete_or_unsupported_capture:'The current capture is incomplete or uses an unsupported format.',
+      no_https_response:'No HTTPS response was captured.',
+      no_set_cookie_in_response:'The captured response did not include a Set-Cookie header.',
+      unreadable_set_cookie:'At least one Set-Cookie header could not be read.',
+      visible_cookie_missing_secure:'At least one readable response cookie lacks the Secure flag.',
+      visible_cookies_have_secure:'The response cookies captured for this endpoint have the Secure flag.',
+      missing_route_role_policy_and_ci_assertion:'Route and role policy, effective authorization settings, and CI assertions are missing.',
+      missing_query_metadata_and_parameter_binding_assertion:'SQLx call-site metadata and a CI parameter binding assertion are missing.',
+      missing_signin_correlation_and_complete_audit_window:'A completed sign-in correlation and a complete audit window are missing.',
+      observed_https_certificate_validated:'The captured response passed certificate validation.',
+      https_certificate_rejected:'The presented certificate failed validation.'};
+    const controls = {
+      'A01-01': ['Route authorization', 'Route and role, configured permission, and CI-observed permission'],
+      'A02-02': ['HTTPS headers', 'HTTPS response headers for the designated host, including its HSTS max-age when present'],
+      'A04-04': ['TLS transport', 'Configured minimum TLS version and a completed certificate validation result'],
+      'A05-01': ['Query parameter binding', 'SQLx call site, parameter binding result, and CI assertion result'],
+      'A07-07': ['Session cookies', 'Redacted Secure, HttpOnly and SameSite attributes, captured lifetime, and configured lifetime'],
+      'A09-01': ['Sign-in audit', 'Completed CI sign-in with correlation ID and timestamp, and a complete audit window including matching event records'],
+    };
+    const urlControls = {
+      'A04-URL': ['HTTPS certificate', 'An HTTPS connection with certificate and hostname validation'],
+      'A07-URL': ['Response cookie flags', 'Fresh HTTPS response cookie flags for the designated endpoint'],
+    };
+    const verdicts = ['fail','insufficient_evidence','pass'];
+    const changes = ['new','persistent','verified_fixed','not_comparable','unchanged'];
+    const severities = ['critical','high','medium','low','info','unknown'];
+    const decisions = ['confirmed','false_positive','accepted_risk','awaiting_verification'];
+    const ui = {data:null, items:[], filtered:[], selected:null, records:[], rule:'',
+      report:'', history:[], historySearch:'', baselineId:'', offset:0, total:0, version:null, busy:0,
+      detailsOpen:new Map(), compareManually:false};
+    let memory = {reviews:{}, snapshots:{}};
+    let persisted = true;
+    try {
+      const saved = JSON.parse(localStorage.getItem('rustscope-viz-v1'));
+      if (saved?.reviews && saved?.snapshots) memory = saved;
+    }
+    catch { persisted = false; }
+
+    function el(tag, content, props = {}) {
+      const node = Object.assign(document.createElement(tag), props);
+      if (content !== undefined) node.textContent = content;
+      return node;
+    }
+    function label(value) { return labels[value] || String(value ?? '—').replaceAll('_', ' '); }
+    function show(value) { return typeof value === 'string' ? value : JSON.stringify(value) ?? '—'; }
+    function obj(value) { return value && typeof value === 'object' ? value : {}; }
+    function array(value) { return Array.isArray(value) ? value : []; }
+    function short(value) {
+      return /^[0-9a-f]{32}$/i.test(String(value).replaceAll('-', '')) ? value.slice(0,8) : value;
+    }
+    function controlDefinition(id) { return controls[id] || urlControls[id]; }
+    function checkName(check, result) {
+      const endpoint = /^endpoint-([0-9a-f]{64})$/i.exec(check.resource);
+      if (!endpoint) return check.resource || check.id;
+      const control = controlDefinition(check.rule_id)?.[0] || check.rule_id;
+      return `${control} · ${(result.source?.origin || result.project).replace(/^https:\/\//i,'')} · ${endpoint[1].slice(0,8)}`;
+    }
+    function recordBuild(result) {
+      const demo = result.source?.demo_build;
+      return demo == null || demo === result.build_id ? short(result.build_id) : `${demo} · ${short(result.build_id)}`;
+    }
+    function chip(value) {
+      const badge = el('span', label(value), {className:'chip'});
+      if ([...verdicts,...changes,'regressed','unverified'].includes(value)) badge.classList.add(value);
+      return badge;
+    }
+    function button(text, action, props = {}) {
+      return el('button', text, {type:'button', onclick:action, ...props});
+    }
+    function option(value, text = label(value)) { return el('option', text, {value}); }
+    function options(node, values, all) {
+      node.replaceChildren(...(all ? [option('', all)] : []), ...values.map(value => option(value)));
+    }
+    function notify(message, error = false) {
+      const node = byId('message');
+      node.hidden = !message;
+      node.textContent = message;
+      node.className = error ? 'error' : 'muted';
+    }
+    function table(headers, rows, markRow) {
+      const t = el('table'), head = t.createTHead().insertRow(), body = t.createTBody();
+      headers.forEach(h => head.append(el('th', h, {scope:'col'})));
+      rows.forEach(values => {
+        const row = body.insertRow();
+        values.forEach(value => {
+          const cell = row.insertCell();
+          if (value instanceof Node) cell.append(value);
+          else cell.textContent = show(value);
+        });
+        if (markRow) markRow(row, values);
+      });
+      return t;
+    }
+    function list(values) {
+      const items = el('ul');
+      array(values).forEach(value => items.append(el('li', show(value))));
+      return items;
+    }
+    function stable(value) {
+      if (!value || typeof value !== 'object') return JSON.stringify(value);
+      if (Array.isArray(value)) return '[' + value.map(stable).join(',') + ']';
+      return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + stable(value[key])).join(',') + '}';
+    }
+    function signature(check) {
+      return stable([check.rule_version, check.expected, check.verdict, check.observed, check.reason]);
+    }
+    function scopeKey(result = ui.data.result) { return JSON.stringify([result.project, result.environment]); }
+    function checkKey(id) { return JSON.stringify([scopeKey(), id]); }
+    function legacyReviews() {
+      const scope = scopeKey();
+      return Object.fromEntries(Object.entries(memory.reviews).filter(([key, value]) => {
+        try {
+          const parsed = JSON.parse(key);
+          return Array.isArray(parsed) && parsed[0] === scope && array(value).length;
+        } catch { return false; }
+      }));
+    }
+    function events(id) {
+      return ui.data.id ? array(ui.data.reviews?.[id]) : array(memory.reviews[checkKey(id)]);
+    }
+    function lifecycle(id) { return ui.data.lifecycle?.[id]?.status; }
+    function decision(item) {
+      if (ui.data.id) return ui.data.lifecycle?.[item.id]?.decision || events(item.id).at(-1)?.decision || 'unreviewed';
+      const event = events(item.id).at(-1);
+      if (!event) return 'unreviewed';
+      return event.signature === signature(item.check) ? event.decision : 'reopen';
+    }
+    function saveLocal() {
+      if (!persisted) return;
+      try { localStorage.setItem('rustscope-viz-v1', JSON.stringify(memory)); }
+      catch { persisted = false; }
+    }
+    function remember(result) {
+      if (!result) return;
+      const snapshots = memory.snapshots[scopeKey(result)] ||= [];
+      if (snapshots.some(snapshot => snapshot.build === result.build_id &&
+          snapshot.revision === result.revision)) return;
+      snapshots.push({build:result.build_id, revision:result.revision,
+        verdicts:array(result.checks).map(check => [check.id,check.verdict])});
+    }
+    async function recordChange(event, form, items) {
+      event.preventDefault();
+      const fields = new FormData(form), at = new Date().toISOString();
+      const author = fields.get('author').trim(), rationale = fields.get('rationale').trim();
+      if (!author || !rationale) return notify('Enter an author and rationale.', true);
+      if (ui.data.id) {
+        const submit = form.querySelector('button');
+        const id = ui.data.id;
+        await busy(submit, async () => {
+          const data = await action('review', {id, check_ids:items.map(item => item.id),
+            decision:fields.get('decision'), author, rationale, review_date:fields.get('review-date') || undefined});
+          if (ui.data?.id === id) presentUpdatedRun(data);
+          notify('Decision saved to the report history.');
+        });
+        return;
+      }
+      items.forEach(item => {
+        const history = memory.reviews[checkKey(item.id)] ||= [];
+        history.push({author, rationale, at, old:decision(item), decision:fields.get('decision'),
+          reviewDate:fields.get('review-date'), build:ui.data.result.build_id, signature:signature(item.check)});
+      });
+      saveLocal();
+      refresh();
+      notify(persisted ? 'Saved browser-local triage.' : 'Saved triage for this page. Browser storage is unavailable.');
+    }
+    function triageForm(items) {
+      const form = el('form', undefined, {className:'flow'});
+      function field(text, input) {
+        const wrapper = el('label', text);
+        wrapper.append(input);
+        return wrapper;
+      }
+      const select = el('select', undefined, {name:'decision', required:true});
+      options(select, decisions, 'Choose a decision');
+      const row = el('div', undefined, {className:'row'});
+      row.append(field('Decision', select),
+        field('Author', el('input', undefined, {name:'author', required:true, maxLength:100})),
+        field('Review date · optional', el('input', undefined, {name:'review-date', type:'date'})));
+      form.append(row, field('Rationale', el('textarea', undefined, {name:'rationale', required:true, rows:2, maxLength:2500})),
+        el('button', items.length === 1 ? 'Save decision' : `Save decisions for ${items.length} checks`, {type:'submit',className:'primary'}));
+      form.onsubmit = event => recordChange(event, form, items);
+      return form;
+    }
+    function load(data, preserve = false) {
+      if (!data?.result) return;
+      const {result, baseline, diff} = data;
+      const activeStatus = byId('lifecycle-filter').value;
+      ui.data = data;
+      const indexed = new Map(array(diff?.changes).map(change => [change.id, change]));
+      const current = new Set(array(result.checks).map(check => check.id));
+      ui.items = array(result.checks).map(check => ({id:check.id, check, change:indexed.get(check.id)}));
+      if (!preserve || !ui.items.some(item => item.id === ui.selected))
+        ui.selected = ui.items.find(item => item.check.verdict === 'fail')?.id;
+      ui.items.push(...array(baseline?.checks).filter(check => !current.has(check.id))
+        .map(check => ({id:check.id, check, change:indexed.get(check.id), missing:true})));
+      if (!data.id) {
+        remember(baseline);
+        remember(result);
+        saveLocal();
+      }
+      byId('title').textContent = result.project;
+      const fromUrl = result.source?.kind === 'https_url';
+      const status = result.source?.status_code;
+      byId('release').textContent = [
+        fromUrl ? 'HTTPS observation' : result.environment,
+        fromUrl && !result.source.origin ? `Capture ${recordBuild(result)}` : `Build ${recordBuild(result)}`,
+        fromUrl ? (status == null ? 'No HTTP response' : `HTTP ${status}`) : `Revision ${result.revision}`,
+        baseline && `Baseline ${recordBuild(baseline)}`,
+      ].filter(Boolean).join('  /  ');
+      byId('workbench').hidden = false;
+      byId('change').disabled = !baseline;
+      if (!preserve) {
+        ui.detailsOpen.clear();
+        ui.compareManually = false;
+      }
+      setupComparison(preserve);
+      options(byId('lifecycle-filter'), [...new Set(Object.values(obj(data.lifecycle)).map(item => item.status).filter(Boolean))], 'Any status');
+      if (preserve) {
+        if ([...byId('lifecycle-filter').options].some(option => option.value === activeStatus))
+          byId('lifecycle-filter').value = activeStatus;
+        refresh();
+      }
+      else reset();
+      release(false);
+      byId('save-report').hidden = Boolean(data.id);
+      byId('advice-picker').hidden = !data.id;
+      byId('migration').hidden = !data.id || !Object.entries(legacyReviews()).some(([key, entries]) => {
+        const [,id] = JSON.parse(key);
+        return entries.some(event => !array(data.reviews?.[id]).some(saved => saved.at === event.at &&
+          saved.author === event.author && saved.decision === event.decision));
+      });
+    }
+    function metric(container, title, number, filter, value, tone) {
+      const node = button('', () => {
+        const select = byId(filter);
+        select.value = select.value === value ? '' : value;
+        refresh();
+        const replacement = [...container.children].find(child => child.dataset.metric === node.dataset.metric);
+        replacement?.focus();
+      }, {className:`metric ${tone || ''}`});
+      node.dataset.metric = filter + ':' + value;
+      node.setAttribute('aria-pressed', String(byId(filter).value === value));
+      node.append(el('strong', number), el('span', title));
+      container.append(node);
+    }
+    function release(metricsOnly = true) {
+      const {result, diff} = ui.data;
+      const metrics = byId('metrics');
+      metrics.replaceChildren();
+      for (const value of verdicts) {
+        metric(metrics, label(value), result.coverage?.total?.[value] ?? 0, 'verdict', value, value);
+      }
+      if (diff) for (const value of ['new','persistent','verified_fixed','not_comparable']) {
+        metric(metrics, label(value), diff.counts?.[value] ?? 0, 'change', value, value);
+      }
+      const controlNode = byId('controls');
+      controlNode.replaceChildren();
+      const coverageIds = Object.keys(controls).flatMap(id => {
+        const urlId = id.replace(/-\d+$/, '-URL');
+        if (!result.coverage?.rules?.[urlId] || !urlControls[urlId]) return [id];
+        return result.coverage.rules[id] ? [id, urlId] : [urlId];
+      });
+      for (const id of coverageIds) {
+        const [title] = controlDefinition(id);
+        const counts = result.coverage?.rules?.[id];
+        const parts = verdicts.filter(key => counts?.[key]).map(key => `${counts[key]} ${label(key).toLowerCase()}`);
+        const control = button('', () => {
+          ui.rule = ui.rule === id ? '' : id;
+          refresh();
+          Array.from(controlNode.children).find(node => node.dataset.rule === id)?.focus();
+        }, {className:'control'});
+        control.dataset.rule = id;
+        control.setAttribute('aria-pressed', String(ui.rule === id));
+        control.append(el('code', id), el('span', title),
+          el('small', parts.join(' · ') || 'Not assessed · no checks'));
+        controlNode.append(control);
+      }
+      if (metricsOnly) return;
+      const {coverage, gate, review} = result;
+      const assessed = Object.values(obj(coverage?.rules)).filter(counts => counts.pass || counts.fail).length;
+      byId('coverage-count').textContent = `${assessed} of ${coverageIds.length} controls evaluated`;
+      const coverageNode = byId('coverage');
+      coverageNode.replaceChildren();
+      if (result.source?.kind === 'https_url') {
+        const checks = array(result.checks);
+        const endpoint = result.source.endpoint;
+        const counts = (name, scope) => [name,...verdicts.map(verdict =>
+          checks.filter(check => scope(check) && check.verdict === verdict).length)];
+        coverageNode.append(table(['Evidence scope',...verdicts.map(label)], [
+          counts('HTTPS observation', check => check.resource === endpoint),
+          counts('Application bundle', check => check.resource !== endpoint),
+        ]));
+      }
+      for (const [title, counts] of [['Category',coverage?.categories], ['Rule',coverage?.rules]]) {
+        coverageNode.append(table([title,'Passed','Failed','Not assessed','Coverage'],
+          Object.entries(obj(counts)).map(([id,c]) => [id,c.pass ?? 0,c.fail ?? 0,c.insufficient_evidence ?? 0,
+            (c.pass || c.fail) ? 'Evaluated' : 'Unverified'])));
+      }
+      const gateNode = byId('gate');
+      gateNode.replaceChildren();
+      gateNode.hidden = !gate?.fail_on;
+      if (gate?.fail_on) {
+        const title = gate.triggered ? 'CI gate blocked' : 'CI gate passed';
+        gateNode.append(el('strong', [title, gate.fail_on, gate.min_severity].filter(Boolean).join(' · '),
+          {className:gate.triggered ? 'fail' : 'pass'}));
+        if (gate.triggers?.length) gateNode.append(table(['Check','Reason'],
+          gate.triggers.map(entry => {
+            const check = ui.items.find(item => item.id === entry.check_id)?.check;
+            const name = check?.resource.startsWith('endpoint-') ? checkName(check, result) : entry.check_id;
+            return [name || 'Release', label(check?.reason || entry.reason)];
+          })));
+      }
+      const reviewNode = byId('review');
+      reviewNode.replaceChildren(el('p', `Model review · ${label(review?.status || 'unavailable')}`, {className:'muted'}));
+      const consistency = array(result.consistency);
+      if (consistency.length) reviewNode.append(table(['Check','Evidence issue'],
+        consistency.map(issue => [issue.id, label(issue.reason) +
+          (issue.evidence_ref ? ` · ${issue.evidence_ref}` : '')])));
+      else reviewNode.append(el('p', 'No evidence consistency issues recorded.', {className:'muted'}));
+      const source = result.source;
+      const capturedAt = Number.isFinite(source?.captured_at) ? new Date(source.captured_at) : null;
+      const captureTime = capturedAt && Number.isFinite(capturedAt.getTime()) ? capturedAt.toISOString() : null;
+      let origin;
+      try { if (source?.kind === 'https_url') origin = new URL(source.origin || result.project).origin; } catch {}
+      const metadata = [['Source',source?.kind && label(source.kind)], ['Origin',origin],
+        ['Request',source?.method], ['HTTP version',source?.http_version], ['HTTP status',source?.status_code],
+        ['Elapsed (ms)',source?.elapsed_ms], ['Captured at',captureTime], ['Certificate trust',source?.trust],
+        ['Certificate SHA-256',source?.leaf_sha256],
+        ['Build',result.build_id], ['Revision',result.revision]];
+      byId('capture').replaceChildren(table(['Field','Value'], metadata.filter(([,value]) => value != null)));
+      const prior = Object.entries(obj(ui.data.lifecycle)).filter(([id, entry]) =>
+        entry.status === 'unverified' && !ui.items.some(item => item.id === id));
+      const unverified = byId('unverified-history');
+      unverified.hidden = !prior.length;
+      unverified.querySelector('div').replaceChildren(table(['Check ID','Lifecycle','Decision'],
+        prior.map(([id,entry]) => [id,label(entry.status),label(entry.decision)])));
+    }
+    function reset() {
+      ui.rule = '';
+      for (const id of ['search','verdict','change','severity','decision-filter','lifecycle-filter']) byId(id).value = '';
+      refresh();
+    }
+    function refresh() {
+      if (!ui.data) return;
+      const search = byId('search').value.trim().toLowerCase();
+      const verdict = byId('verdict').value, change = byId('change').value, severity = byId('severity').value;
+      const triage = byId('decision-filter').value, sort = byId('sort').value, group = byId('group').value;
+      const status = byId('lifecycle-filter').value;
+      const rank = value => severities.includes(value) ? severities.indexOf(value) : severities.length - 1;
+      ui.filtered = ui.items.filter(item => {
+        const {check} = item;
+        const record = item.missing ? ui.data.baseline : ui.data.result;
+        const matches = !search || [
+          check, controlDefinition(check.rule_id)?.[0], label(check.reason), item.change, label(item.change?.reason),
+          events(item.id), array(record?.consistency).filter(note => note.id === item.id),
+          array(record?.review?.advice).filter(note => note.id === item.id),
+        ].map(show).join(' ').toLowerCase().includes(search);
+        return matches && (!ui.rule || check.rule_id === ui.rule) &&
+          (!verdict || (!item.missing && check.verdict === verdict)) && (!change || item.change?.status === change) &&
+          (!severity || (!item.missing && (check.severity || 'unknown') === severity)) &&
+          (!triage || decision(item) === triage) && (!status || lifecycle(item.id) === status);
+      }).sort((a,b) => (sort === 'severity' ? rank(a.check.severity) - rank(b.check.severity) : 0) || a.id.localeCompare(b.id));
+      if (!ui.filtered.some(item => item.id === ui.selected)) ui.selected = ui.filtered[0]?.id;
+      byId('count').textContent = `${ui.filtered.length} of ${ui.items.length}`;
+      const checksNode = byId('checks');
+      const scroll = checksNode.scrollTop;
+      checksNode.replaceChildren();
+      if (!ui.filtered.length) checksNode.append(el('p','No checks match these filters.', {className:'muted'}));
+      const grouped = new Map();
+      ui.filtered.forEach(item => {
+        const key = group === 'rule' ? item.check.rule_id : item.check.setting_id || 'No effective setting';
+        const selected = button(checkName(item.check, item.missing ? ui.data.baseline : ui.data.result), () => {
+          ui.selected = item.id;
+          refresh();
+          Array.from(byId('checks').querySelectorAll('button')).find(node => node.dataset.check === item.id)?.focus();
+        }, {className:'item'});
+        selected.dataset.check = item.id;
+        selected.setAttribute('aria-pressed', String(item.id === ui.selected));
+        const meta = el('span', undefined, {className:'item-meta'});
+        meta.append(chip(item.missing ? 'Missing in candidate' : item.check.verdict));
+        if (item.change && item.change.status !== 'unchanged') meta.append(chip(item.change.status));
+        if (lifecycle(item.id)) meta.append(chip(lifecycle(item.id)));
+        selected.append(meta);
+        if (group === 'none') checksNode.append(selected);
+        else {
+          if (!grouped.has(key)) grouped.set(key, []);
+          grouped.get(key).push(selected);
+        }
+      });
+      for (const [key, nodes] of grouped) {
+        const id = JSON.stringify([group,key]);
+        const section = el('details');
+        section.open = ui.detailsOpen.get(id) ?? true;
+        section.append(el('summary', `${key} · ${nodes.length}`), ...nodes);
+        section.ontoggle = () => ui.detailsOpen.set(id, section.open);
+        checksNode.append(section);
+      }
+      checksNode.scrollTop = scroll;
+      release();
+      detail(ui.items.find(item => item.id === ui.selected));
+      if (!ui.compareManually) selectComparison(ui.selected, false);
+      queue();
+      const bulk = byId('bulk');
+      const candidates = ui.filtered.filter(item => !item.missing);
+      bulk.replaceChildren(el('p', 'Applies to the visible candidate checks.', {className:'muted'}));
+      if (candidates.length) bulk.append(list(candidates.map(item => item.id)), triageForm(candidates));
+      else bulk.append(el('p','No candidate checks in this view.'));
+      byId('export').disabled = !ui.filtered.length;
+    }
+    function evidence(pane, check) {
+      if (!check) {
+        pane.append(el('p', 'No record in this build.', {className:'muted'}));
+        return;
+      }
+      if (check.reason) pane.append(el('p', label(check.reason)));
+      if (check.verdict === 'insufficient_evidence') {
+        const gap = el('div', undefined, {className:'gap'});
+        gap.append(el('h3','Evidence required'));
+        const required = controlDefinition(check.rule_id)?.[1];
+        if (check.reason === 'incomplete_or_unsupported_capture') {
+          gap.append(el('p','The evaluated result does not identify the missing or unsupported field.'));
+        }
+        if (required) gap.append(el('p', required));
+        if (check.artifact) gap.append(el('p', `Artifact · ${check.artifact}`));
+        if (check.job) gap.append(el('p', `CI job · ${check.job}`));
+        pane.append(gap);
+      }
+      const keys = [...new Set([...Object.keys(obj(check.expected)), ...Object.keys(obj(check.observed))])];
+      if (keys.length) pane.append(table(['Field','Expected','Observed'],
+        keys.map(key => [label(key), check.expected?.[key], check.observed?.[key]])));
+      if (array(check.evidence_refs).length) pane.append(el('h3','Evidence references'), list(check.evidence_refs));
+      if (check.notes) pane.append(el('h3','Notes'), el('p', show(check.notes)));
+    }
+    function detail(item) {
+      const pane = byId('detail');
+      pane.replaceChildren();
+      if (!item) {
+        pane.append(el('p','Select a check to inspect its evidence.', {className:'muted'}));
+        return;
+      }
+      const {check, change, missing} = item;
+      const {result, baseline} = ui.data;
+      const heading = el('div', undefined, {className:'row spread detail-head'});
+      const title = el('div');
+      title.append(el('h2', checkName(check, missing ? baseline : result)), el('code', item.id));
+      heading.append(title, button('Copy check ID', () => copy(item.id)));
+      const actions = el('div', undefined, {className:'row'});
+      actions.append(chip(missing ? 'Missing in candidate' : check.verdict), chip(check.severity), chip(decision(item)));
+      if (lifecycle(item.id)) actions.append(chip(lifecycle(item.id)));
+      if (!ui.filtered.some(visible => visible.id === item.id)) {
+        actions.append(el('small','Selected check is outside the active filters.'));
+      }
+      pane.append(heading, actions);
+      const current = el('section', undefined, {className:'slate'});
+      current.append(el('h3', missing ? `Baseline evidence · ${recordBuild(baseline)}` : 'Decisive evidence'));
+      evidence(current, check);
+      pane.append(current);
+      const fix = el('section', undefined, {className:'slate'});
+      fix.append(el('h3', check.verdict === 'insufficient_evidence' ? 'Collect and verify evidence' : 'Remediation and verification'));
+      if (check.location) fix.append(el('p', `Source · ${check.location}`));
+      if (check.fix && check.verdict !== 'insufficient_evidence') fix.append(el('p', check.fix));
+      if (check.verify) fix.append(el('p', check.verify));
+      if (check.job && check.verdict !== 'insufficient_evidence') fix.append(el('p', `CI job · ${check.job}`));
+      const action = array(ui.data.actions).find(value => array(value.check_ids).includes(item.id));
+      if (action) fix.append(button('Copy action and affected checks', () => copy(actionMarkdown(action))));
+      const advice = array(result.review?.advice).find(value => value.id === item.id);
+      if (advice) fix.append(el('h3','Model advice'), el('p', show(advice.advice)));
+      pane.append(fix);
+      if (baseline) {
+        const comparison = el('section', undefined, {className:'slate'});
+        const previous = array(baseline.checks).find(value => value.id === item.id);
+        comparison.append(el('h3','Change since baseline'));
+        if (change) comparison.append(chip(change.status), el('p', label(change.reason)));
+        if (!previous) comparison.append(el('p', 'No record in the baseline build.'));
+        else if (missing) comparison.append(el('p', 'No record in the candidate build.'));
+        else comparison.append(comparisonTable({build:recordBuild(baseline), check:previous}, {build:recordBuild(result), check}, true));
+        comparison.append(button('Open record comparison', () => selectComparison(item.id)));
+        pane.append(comparison);
+      }
+      const history = el('details');
+      history.append(el('summary','Release and decision history'));
+      const snapshots = array(memory.snapshots[scopeKey()]);
+      if (snapshots.length && !ui.data.id) history.append(table(['Build','Revision','Verdict'], snapshots.map(snapshot => [
+        short(snapshot.build), short(snapshot.revision),
+        label(snapshot.verdicts.find(([id]) => id === item.id)?.[1] || 'Coverage gap'),
+      ])));
+      const entries = events(item.id);
+      if (entries.length) history.append(table(['When','Author','Build','Previous','Decision','Rationale','Review date'],
+        [...entries].reverse().map(event => [event.at,event.author,event.build,label(event.old),
+          label(event.decision),event.rationale,event.reviewDate || '—'])));
+      if (decision(item) === 'reopen') history.append(el('p','The verdict, supporting evidence, or policy has changed. Review this check again.'));
+      pane.append(history);
+      if (!missing) {
+        const triage = el('details');
+        triage.append(el('summary','Record a decision'),
+          el('p',ui.data.id ? 'Decisions are saved in report history.' : 'Decisions are stored in this browser.', {className:'muted'}),
+          triageForm([item]));
+        pane.append(triage);
+      }
+    }
+    function queue() {
+      const node = byId('queue');
+      node.replaceChildren();
+      const actions = array(ui.data.actions);
+      if (!actions.length) node.append(el('p','No actions recorded for this release.', {className:'muted'}));
+      actions.forEach(action => {
+        const block = el('details');
+        block.append(el('summary', `${label(action.action)} · ${action.setting_id || action.artifact || action.check_ids?.[0] || 'Evidence'}`),
+          el('p', action.change), button('Copy Markdown ticket', () => copy(actionMarkdown(action))));
+        array(action.check_ids).forEach(id => block.append(button(id, () => {
+          ui.selected = id;
+          refresh();
+          const detailNode = byId('detail');
+          detailNode.tabIndex = -1;
+          detailNode.focus();
+        })));
+        node.append(block);
+      });
+    }
+    function setupComparison(preserve) {
+      const fields = ['left-record','right-record'];
+      const chosen = preserve && ui.compareManually ? fields.map(id => ui.records[byId(id).value]) : [];
+      const {result, baseline} = ui.data;
+      ui.records = [[baseline,'Baseline'], [result,'Candidate']].flatMap(([release, kind]) =>
+        array(release?.checks).map(check => ({build:recordBuild(release), name:checkName(check, release), kind, check})));
+      for (const id of fields) {
+        byId(id).replaceChildren(option('', 'Choose a record'), ...ui.records.map((record,index) =>
+          option(String(index), `${record.kind} ${record.build} · ${record.name}`)));
+      }
+      selectComparison(ui.selected, false);
+      if (chosen.length) {
+        chosen.forEach((record,index) => {
+          const match = ui.records.findIndex(candidate => candidate.kind === record?.kind &&
+            candidate.check.id === record?.check.id);
+          byId(fields[index]).value = match < 0 ? '' : String(match);
+        });
+        compare();
+      }
+    }
+    function selectComparison(id, focus = true) {
+      for (const [field,kind] of [['left-record','Baseline'],['right-record','Candidate']]) {
+        const index = ui.records.findIndex(record => record.kind === kind && record.check.id === id);
+        byId(field).value = index < 0 ? '' : String(index);
+      }
+      compare();
+      if (focus) {
+        ui.compareManually = true;
+        byId('left-record').focus();
+      }
+    }
+    function fields(record) {
+      const entries = new Map();
+      if (!record) return entries;
+      for (const [kind,source] of [['Expected',record.check.expected],['Observed',record.check.observed]]) {
+        for (const [name,value] of Object.entries(obj(source))) {
+          if (name.toLowerCase() === 'headers') {
+            for (const [header,content] of Object.entries(obj(value))) {
+              const key = `${kind} · header · ${header.toLowerCase()}`;
+              const values = Array.isArray(content) ? content : [content];
+              entries.set(key, [...(entries.get(key) || []), ...values]);
+            }
+          } else entries.set(`${kind} · ${label(name)}`, value);
+        }
+      }
+      entries.set('Verdict', label(record.check.verdict));
+      if (record.check.reason) entries.set('Reason', label(record.check.reason));
+      if (record.check.location) entries.set('Source', record.check.location);
+      if (record.check.notes) entries.set('Notes', record.check.notes);
+      entries.set('Evidence references', array(record.check.evidence_refs));
+      return entries;
+    }
+    function comparisonTable(left, right, changedOnly = false) {
+      const a = fields(left), b = fields(right);
+      const rows = [...new Set([...a.keys(),...b.keys()])].map(key => [key,a.get(key),b.get(key),
+        !a.has(key) ? 'Added' : !b.has(key) ? 'Removed' : stable(a.get(key)) === stable(b.get(key)) ? 'Same' : 'Changed']);
+      const visible = changedOnly ? rows.filter(row => row.at(-1) !== 'Same') : rows;
+      if (!visible.length) return el('p', 'No recorded fields changed.', {className:'muted'});
+      return table(['Field', `Build ${left.build}`, `Build ${right.build}`, 'Difference'], visible, (row, values) => {
+        const status = values.at(-1);
+        if (status === 'Same') return;
+        const tone = status.toLowerCase();
+        row.cells[3].classList.add(tone);
+        if (status !== 'Added') row.cells[1].classList.add(tone);
+        if (status !== 'Removed') row.cells[2].classList.add(tone);
+      });
+    }
+    function compare() {
+      const node = byId('comparison');
+      const left = ui.records[byId('left-record').value], right = ui.records[byId('right-record').value];
+      node.replaceChildren();
+      if (!left || !right) {
+        node.append(el('p','Choose two available records to align their recorded fields.', {className:'muted'}));
+        return;
+      }
+      node.append(comparisonTable(left, right));
+    }
+    function exportContext() {
+      const {result, baseline} = ui.data;
+      const keys = ['search','verdict','change','severity','decision-filter'];
+      const filters = keys.filter(key => byId(key).value).map(key => `${label(key)} = ${label(byId(key).value)}`);
+      if (ui.rule) filters.push(`Rule = ${ui.rule}`);
+      return [
+        ['Project',result.project], ['Environment',result.environment], ['Candidate build',result.build_id],
+        ['Candidate revision',result.revision], ['Baseline build',baseline?.build_id ?? '—'],
+        ['Baseline revision',baseline?.revision ?? '—'], ['Filters',filters.join(', ') || 'None'],
+        ['Export scope', `${ui.filtered.length} of ${ui.items.length} checks`],
+        ['Coverage', verdicts.map(key => `${label(key)} ${result.coverage?.total?.[key] ?? 0}`).join(' · ')],
+      ];
+    }
+    function exportRow(item) {
+      const {check, change, missing} = item;
+      return [item.id,check.rule_id,check.resource,missing ? 'Missing in candidate' : check.verdict,check.severity,
+        change?.status,check.location,array(check.evidence_refs).join(', '),check.fix,check.verify,check.job];
+    }
+    const exportHeaders = ['Check ID','Rule','Resource','Verdict','Severity','Change','Source','Evidence references','Remediation','Verification','CI job'];
+    function markdownText(value) {
+      return show(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+        .replace(/[\\`*_{}\[\]()#+.!|~-]/g, '\\$&').replace(/\r?\n|\r/g, ' ');
+    }
+    function markdownRows(rows) {
+      return rows.map(([key,value]) => `- **${key}** ${markdownText(value)}`).join('\n');
+    }
+    function checkMarkdown(item) {
+      return markdownRows(exportRow(item).map((value,index) => [exportHeaders[index],value]));
+    }
+    function actionMarkdown(action) {
+      return [
+        `# ${markdownText(label(action.action))}`, markdownRows(exportContext().filter(([key]) =>
+          ['Project','Environment','Candidate build','Candidate revision'].includes(key))),
+        markdownRows([['Change',action.change],['Source',action.location],['Evidence',array(action.evidence_refs).join(', ')],
+          ['Verification job',action.verify?.job],['Verification',action.verify?.requires]]),
+        '## Affected checks',
+        ...array(action.check_ids).map(id => {
+          const item = ui.items.find(value => value.id === id);
+          return item ? checkMarkdown(item) : `- ${markdownText(id)}`;
+        }),
+      ].join('\n\n');
+    }
+    async function copy(text) {
+      try { await navigator.clipboard.writeText(text); notify('Copied to the clipboard.'); }
+      catch { notify('Clipboard permission is unavailable in this browser.', true); }
+    }
+    function download(name, type, text) {
+      const url = URL.createObjectURL(new Blob([text], {type}));
+      const anchor = el('a', undefined, {href:url, download:name});
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    async function exportChecks() {
+      const format = byId('export-format').value;
+      const [extension, mime] = {
+        json:['json','application/json'], csv:['csv','text/csv'], markdown:['md','text/markdown'],
+        html:['html','text/html'], junit:['xml','application/xml'],
+      }[format];
+      const {id, result, baseline} = ui.data;
+      const check_ids = ui.filtered.map(item => item.id);
+      const source = id ? {id, baseline_id:ui.baselineId || undefined} : {result, baseline};
+      const {content} = await action('export', {
+        ...source, format, check_ids,
+      });
+      download(`rustscope-evidence.${extension}`, mime + ';charset=utf-8', content);
+      notify(`Downloaded ${check_ids.length} filtered checks.`);
+    }
+    async function fileJson(file) {
+      if (!file) return null;
+      try { return JSON.parse(await file.text()); }
+      catch { throw new Error(`Read ${file.name} as UTF-8 JSON.`); }
+    }
+    async function loadResponse(response) {
+      const data = await response.json().catch(() => null);
+      if (!response.ok || data === null)
+        throw new Error(data?.error || `The workbench request could not be completed (HTTP ${response.status}).`);
+      return data;
+    }
+    function action(name, fields = {}) {
+      return fetch('./action', {method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({action:name,...fields})}).then(loadResponse);
+    }
+    function status(id, message, error = false) {
+      const node = byId(id);
+      node.hidden = !message;
+      node.textContent = message;
+      node.classList.toggle('error', error);
+    }
+    async function busy(button, operation, statusId = 'message') {
+      button.disabled = true;
+      ui.busy++;
+      try { await operation(); }
+      catch (error) { status(statusId, error.message, true); }
+      finally { ui.busy--; button.disabled = false; }
+    }
+    function historyOptions() {
+      const node = byId('report-history');
+      byId('history-control').hidden = !ui.history.length && !ui.historySearch;
+      byId('history-search-picker').hidden = !ui.total && !ui.historySearch;
+      node.replaceChildren(option('', 'Latest run'), ...ui.history.map(entry =>
+        option(`run:${entry.id}`, `${entry.project} · ${entry.environment === 'url' ? 'Capture' : 'Build'} ${short(entry.build_id)}`)));
+      if (ui.report === 'files') node.append(option('files', 'Opened files'));
+      if (ui.report.startsWith('run:') && ![...node.options].some(entry => entry.value === ui.report))
+        node.append(option(ui.report, 'Selected report'));
+      node.value = ui.report;
+      byId('history-pages').hidden = ui.total <= 50 && !ui.historySearch;
+      byId('history-count').textContent = ui.history.length
+        ? `${ui.offset + 1}–${ui.offset + ui.history.length} of ${ui.total}` : 'No matches';
+      byId('history-previous').hidden = byId('history-next').hidden = ui.total <= 50;
+      byId('history-previous').disabled = ui.offset === 0;
+      byId('history-next').disabled = ui.offset + ui.history.length >= ui.total;
+      baselineOptions();
+    }
+    function baselineOptions() {
+      const node = byId('saved-baseline');
+      const data = ui.data;
+      const compatible = data?.id ? ui.history.filter(entry => entry.id < data.id &&
+        entry.project === data.result.project && entry.environment === data.result.environment) : [];
+      node.replaceChildren(option('', data?.baseline && !ui.baselineId
+        ? `Automatic · ${recordBuild(data.baseline)}` : 'Automatic baseline'),
+        ...compatible.map(entry => option(entry.id, `Build ${short(entry.build_id)}`)));
+      if (ui.baselineId && !compatible.some(entry => entry.id === ui.baselineId))
+        node.append(option(ui.baselineId, data?.baseline ? `Build ${recordBuild(data.baseline)}` : 'Selected baseline'));
+      node.value = ui.baselineId;
+      byId('saved-baseline-control').hidden = !compatible.length && !ui.baselineId;
+    }
+    function setRunError(error) {
+      const node = byId('run-error');
+      node.hidden = !error;
+      node.textContent = error ? `Latest run failed · ${error}` : '';
+    }
+    function present(data, report, preserve = false, updateHistory = true) {
+      if (updateHistory && !ui.historySearch && Array.isArray(data.history)) ui.history = data.history;
+      if (updateHistory && !ui.historySearch && data.total != null) ui.total = data.total;
+      if (data.version != null) ui.version = data.version;
+      ui.report = report;
+      if (data.result) load(data, preserve);
+      else {
+        ui.data = null;
+        byId('workbench').hidden = true;
+        byId('save-report').hidden = true;
+        byId('advice-picker').hidden = true;
+        byId('migration').hidden = true;
+        byId('title').textContent = 'Evidence workbench';
+        byId('release').textContent = 'Run a check or open saved results to review the evidence.';
+      }
+      if (!report) setRunError(data.error);
+      else setRunError(null);
+      historyOptions();
+    }
+    function presentUpdatedRun(data) {
+      if (ui.baselineId && data.id === ui.data?.id)
+        data = {...data, baseline:ui.data.baseline, diff:ui.data.diff};
+      present(data, ui.report, true, ui.offset === 0);
+    }
+    async function compareSavedBaseline(baselineId) {
+      const id = ui.data?.id;
+      if (!id) return;
+      const data = await action('view', {id,offset:ui.offset,baseline_id:baselineId || undefined});
+      if (ui.data?.id !== id) return;
+      ui.baselineId = baselineId;
+      present(data, baselineId ? `run:${id}` : ui.report, true);
+    }
+    async function openReport(report, initial = false) {
+      const node = byId('report-history');
+      if (report === 'files') return;
+      await busy(node, async () => {
+        try {
+          const data = initial ? await loadResponse(await fetch('./data')) :
+            await action('view', {id:report.startsWith('run:') ? report.slice(4) : undefined, offset:ui.offset});
+          ui.baselineId = '';
+          present(data, initial && data.result && !data.id ? 'files' : report);
+          notify('');
+        } finally { historyOptions(); }
+      });
+    }
+    async function historyPage(offset, search = ui.historySearch, canApply = () => true) {
+      const data = search ? await action('search',{search,offset}) : await action('view', {offset});
+      if (!canApply()) return;
+      ui.historySearch = search;
+      ui.offset = offset;
+      ui.history = array(data.history);
+      ui.total = data.total ?? ui.history.length;
+      historyOptions();
+    }
+    function hasEditor() {
+      const active = document.activeElement;
+      return active?.matches('input, textarea, select') ||
+        [...document.querySelectorAll('#workbench form')].some(form =>
+          [...new FormData(form).values()].some(value => Boolean(value)));
+    }
+    async function pollLatest() {
+      const {report, offset, baselineId} = ui;
+      const canRefresh = () => !document.hidden && !ui.busy && report === ui.report &&
+        offset === ui.offset && baselineId === ui.baselineId && !hasEditor() && byId('project-workspace').hidden;
+      if (!canRefresh()) return;
+      try {
+        const {version} = await action('version');
+        if (!canRefresh() || version === ui.version) return;
+        const id = report.startsWith('run:') ? report.slice(4) : undefined;
+        const data = await action('view', {id,offset,baseline_id:baselineId || undefined});
+        if (!canRefresh()) return;
+        if (ui.historySearch) await historyPage(offset, ui.historySearch, canRefresh);
+        if (!canRefresh()) return;
+        if (report === 'files' && !ui.historySearch) {
+          ui.history = array(data.history);
+          ui.total = data.total ?? ui.history.length;
+          ui.version = data.version ?? version;
+          historyOptions();
+        } else if (report !== 'files') {
+          const focusedCheck = document.activeElement?.dataset.check;
+          present(data, report, true);
+          if (focusedCheck) [...byId('checks').querySelectorAll('[data-check]')]
+            .find(node => node.dataset.check === focusedCheck)?.focus({preventScroll:true});
+        }
+        else ui.version = data.version ?? version;
+      } catch {
+        // Retry on the next poll without replacing any open report.
+      }
+    }
+    async function openFiles(event) {
+      event.preventDefault();
+      const submit = byId('files').querySelector('button');
+      const history = byId('report-history');
+      submit.disabled = history.disabled = true;
+      notify('Opening results…');
+      try {
+        const [result,baseline] = await Promise.all(['result-file','baseline-file'].map(id => fileJson(byId(id).files[0])));
+        await loadAssessment(result, baseline);
+        byId('file-picker').open = false;
+        byId('file-picker').querySelector('summary').focus();
+        notify('');
+      } catch (error) { notify(error.message, true); }
+      finally { submit.disabled = history.disabled = false; }
+    }
+    async function loadAssessment(result, baseline = null) {
+      ui.busy++;
+      try {
+        const data = await loadResponse(await fetch('./evaluate', {
+          method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({result,baseline}),
+        }));
+        ui.baselineId = '';
+        present(data, 'files');
+        switchWorkspace(false);
+      } finally { ui.busy--; }
+    }
+    window.currentAssessment = () => ui.data?.result ? structuredClone(ui.data.result) : null;
+    window.openAssessment = result => loadAssessment(result);
+    function selectedPolicy() {
+      return {
+        fail_on:byId('check-gate').value || undefined, min_severity:byId('check-severity').value || undefined,
+        mode:byId('check-mode').value || undefined, local_model:byId('check-model').value.trim() || undefined,
+      };
+    }
+    async function runCheck() {
+      const upload = byId('check-bundle');
+      const file = upload.files[0];
+      try {
+        const url = byId('check-url').value.trim();
+        const bundle = await fileJson(file);
+        if (!url && !bundle) throw new Error('Enter an authorized HTTPS URL or choose an evidence bundle.');
+        if (url && new URL(url).protocol !== 'https:') throw new Error('Enter an HTTPS URL.');
+        status('check-status','Running check…');
+        const data = await action('check', {url:url || undefined,bundle:bundle || undefined,...selectedPolicy()});
+        if (!ui.historySearch) ui.offset = 0;
+        ui.baselineId = '';
+        present(data, '');
+        if (data.result && upload.files[0] === file) upload.value = '';
+        const message = data.error || (data.result?.gate?.triggered ? 'Check complete. CI gate blocked.' : 'Check complete.');
+        status('check-status', message, Boolean(data.error));
+      } catch (error) {
+        ui.baselineId = '';
+        present({}, '');
+        throw error;
+      }
+    }
+    async function assembleBundle() {
+      const manifest = await fileJson(byId('manifest').files[0]);
+      const evidence = await Promise.all([...byId('observations').files].map(fileJson));
+      const data = await action('bundle',{manifest,evidence});
+      download('rustscope-bundle.json','application/json;charset=utf-8',JSON.stringify(data.bundle ?? data,null,2) + '\n');
+      status('bundle-status','Bundle downloaded.');
+    }
+    function switchWorkspace(projects) {
+      byId('report-workspace').hidden = projects;
+      byId('project-workspace').hidden = !projects;
+      byId('checks-tab').setAttribute('aria-pressed',String(!projects));
+      byId('projects-tab').setAttribute('aria-pressed',String(projects));
+      if (projects) {
+        const frame = byId('projects');
+        if (frame.hasAttribute('src')) frame.contentWindow?.postMessage('refresh-projects', location.origin);
+        else frame.src = '/projects';
+      }
+    }
+    function submit(id, operation, statusId) {
+      const form = byId(id);
+      form.onsubmit = event => {
+        event.preventDefault();
+        busy(form.querySelector('button[type=submit]'), operation, statusId);
+      };
+    }
+    options(byId('verdict'), verdicts, 'Any verdict');
+    options(byId('change'), changes, 'Any change');
+    options(byId('severity'), severities, 'Any severity');
+    options(byId('check-severity'), severities.filter(value => value !== 'unknown'), 'Any severity');
+    byId('preferred-format').replaceChildren(...[...byId('export-format').options].map(option => option.cloneNode(true)));
+    byId('preferred-format').onchange = event => { byId('export-format').value = event.target.value; };
+    options(byId('decision-filter'), [...decisions,'reopen','unreviewed'], 'Any decision');
+    byId('files').onsubmit = openFiles;
+    byId('report-history').onchange = event => openReport(event.target.value);
+    byId('search').oninput = refresh;
+    for (const id of ['verdict','change','severity','decision-filter','lifecycle-filter','sort','group']) byId(id).onchange = refresh;
+    byId('reset').onclick = reset;
+    for (const id of ['left-record','right-record']) byId(id).onchange = () => {
+      ui.compareManually = true;
+      compare();
+    };
+    byId('export').onclick = event => busy(event.currentTarget, exportChecks);
+    byId('download-run').onclick = () => {
+      const result = window.currentAssessment();
+      if (result) download('rustscope-run.json','application/json;charset=utf-8',JSON.stringify(result,null,2) + '\n');
+    };
+    byId('saved-baseline').onchange = event => {
+      const node = event.currentTarget;
+      busy(node, () => compareSavedBaseline(node.value)).finally(baselineOptions);
+    };
+    byId('history-previous').onclick = event => busy(event.currentTarget, () => historyPage(Math.max(0,ui.offset - 50))).finally(historyOptions);
+    byId('history-next').onclick = event => busy(event.currentTarget, () => historyPage(ui.offset + 50)).finally(historyOptions);
+    byId('checks-tab').onclick = () => switchWorkspace(false);
+    byId('projects-tab').onclick = () => switchWorkspace(true);
+    byId('load-defaults').onclick = event => busy(event.currentTarget, async () => {
+      const settings = await action('policy');
+      for (const [key,field] of [['fail_on','check-gate'],['min_severity','check-severity'],
+        ['mode','check-mode'],['local_model','check-model'],['format','preferred-format']]) {
+        byId(field).value = settings[key] ?? ({format:'json',mode:'standard'}[key] || '');
+      }
+      byId('export-format').value = byId('preferred-format').value;
+      status('policy-status', 'Saved defaults loaded into the form.');
+    }, 'policy-status');
+    byId('save-defaults').onclick = event => busy(event.currentTarget, async () => {
+      await action('policy',{settings:{...selectedPolicy(), format:byId('preferred-format').value}});
+      status('policy-status', 'Defaults saved.');
+    }, 'policy-status');
+    byId('save-report').onclick = event => busy(event.currentTarget, async () => {
+      const data = await action('save', {result:ui.data.result});
+      if (!ui.historySearch) ui.offset = 0;
+      present(data, data.id ? `run:${data.id}` : '', true);
+      notify('Report saved to history.');
+    });
+    byId('migrate').onclick = event => busy(event.currentTarget, async () => {
+      const data = await action('review', {id:ui.data.id, legacy:{reviews:legacyReviews()}});
+      presentUpdatedRun(data);
+      byId('migration').hidden = true;
+      notify('Browser reviews imported.');
+    });
+    submit('advice-form', async () => {
+      const local_model = byId('advice-model').value.trim();
+      if (!local_model) throw new Error('Enter an installed Ollama model ID.');
+      notify('Requesting local model advice…');
+      const data = await action('advise', {id:ui.data.id,local_model});
+      presentUpdatedRun(data);
+      byId('advice-picker').open = false;
+      notify(`Local model review · ${label(data.result?.review?.status || 'unavailable')}`);
+    });
+    submit('check-form',runCheck,'check-status');
+    submit('bundle-form',assembleBundle,'bundle-status');
+    submit('history-search-form', async () => {
+      const search = byId('history-search').value.trim();
+      await historyPage(0, search);
+      byId('history-search-picker').open = false;
+      byId('report-history').focus();
+    });
+    byId('clear-history-search').onclick = event => busy(event.currentTarget, async () => {
+      await historyPage(0,'');
+      byId('history-search').value = '';
+      byId('history-search-picker').open = false;
+    });
+    submit('account-form', async () => {
+      const user = byId('account-user').value.trim(), password = byId('account-password').value;
+      const frame = byId('projects');
+      frame.inert = true;
+      status('account-status','Creating account…');
+      try {
+        await action('account',{user,password});
+        byId('account-form').reset();
+        status('account-status','Account created. Sign in below.');
+      } finally { frame.inert = false; }
+    },'account-status');
+    openReport('', true);
+    setInterval(pollLatest, 5000);
+  </script>
+</body>
+</html>

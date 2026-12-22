@@ -1,0 +1,82 @@
+"""Cross-process contract for one open workbench, the CLI, and a restart."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import urllib.request
+import urllib.parse
+from contextlib import contextmanager
+
+ROOT = Path(__file__).resolve().parents[1]
+BIN = ROOT / ("target/debug/rustscope.exe" if os.name == "nt" else "target/debug/rustscope")
+EXAMPLES = ROOT / "examples"
+
+
+def cli(*args):
+    out = subprocess.run([BIN, *args], stdin=subprocess.DEVNULL, capture_output=True,
+                         timeout=30, env=env)
+    assert out.returncode == 0, (args, out.stderr)
+    return out.stdout.decode("utf-8")
+
+
+@contextmanager
+def viz():
+    p = subprocess.Popen([BIN, "viz", "--port", "0", "--no-open"],
+                         stdout=subprocess.PIPE, text=True, env=env)
+    try:
+        url = p.stdout.readline().strip()
+        assert url.startswith("http://127.0.0.1:"), url
+        origin = "http://" + urllib.parse.urlparse(url).netloc
+
+        def api(action, **fields):
+            req = urllib.request.Request(url + "action", json.dumps(dict(action=action, **fields)).encode(),
+                                         {"Content-Type": "application/json", "Origin": origin})
+            with urllib.request.urlopen(req, timeout=15) as response:
+                return json.load(response)
+        yield api
+    finally:
+        p.terminate()
+        p.wait(timeout=10)
+
+
+def test():
+    before = EXAMPLES / "release-41.json"
+    after = EXAMPLES / "release-42.json"
+    first = json.loads(cli("check", "--bundle", before, "--save", "--format", "json"))
+    with viz() as api:
+        view = api("view")
+        assert view["result"] == first
+        assert view["id"] == json.loads(cli("history", "--format", "json"))["history"][0]["id"]
+        second = api("check", bundle=json.loads(after.read_text()), fail_on="incomplete")
+        assert second["result"]["gate"]["triggered"]
+        assert second["diff"]["counts"]["verified_fixed"] == 10
+        assert json.loads(cli("report", "latest", "--format", "json")) == second["result"]
+        assert json.loads(cli("diff", "previous", "latest", "--format", "json")) == second["diff"]
+        key = "A02-02/accounts-https"
+        api("review", id=second["id"], check_ids=[key], decision="confirmed", author="Web", rationale="Review accounts")
+        rows = json.loads(cli("findings", "--decision", "confirmed", "--search", "Review accounts", "--format", "json"))
+        assert [row["id"] for row in rows] == [key], rows
+        cli("review", key, "--decision", "awaiting_verification", "--author", "CLI", "--rationale", "Wait for build")
+        current = api("view")
+        assert current["reviews"][key][-1]["author"] == "CLI"
+        assert current["version"] != second["version"]
+        assert current["lifecycle"][key]["status"] == "persistent"
+        for fmt in ["json", "csv", "html", "markdown", "junit"]:
+            exported = api("export", id=current["id"], format=fmt)["content"]
+            assert exported == cli("export", "--format", fmt), fmt
+        api("policy", settings={"mode": "standard", "fail_on": "incomplete"})
+        assert json.loads(cli("policy", "--format", "json"))["fail_on"] == "incomplete"
+        cli("policy", "--fail-on", "fail")
+        assert api("policy")["fail_on"] == "fail"
+        cli("check", "--bundle", before, "--save", "--format", "json")
+        assert api("view")["result"] == first
+    with viz() as api:
+        assert api("view", id=current["id"])["reviews"][key][-1]["author"] == "CLI"
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as state:
+        env = dict(os.environ, RUSTSCOPE_STATE=state)
+        test()
+    print("Live CLI / viz checks, reports, history, comparisons, triage, exports, settings and restart passed")
