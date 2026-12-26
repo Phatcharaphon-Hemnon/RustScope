@@ -70,6 +70,7 @@ async function checkSizes(scope) {
     const matches = (px, steps) => steps.some(n => Math.abs(px - n * rem / 16) < 0.6);
     for (const node of body.querySelectorAll('button, svg, input[type=submit], .release-actions summary')) {
       const {width, height} = node.getBoundingClientRect();
+      if (node.closest('details:not([open]) > :not(summary)')) continue;
       if (!node.getClientRects().length || getComputedStyle(node).visibility === 'hidden') continue;
       const name = node.id || node.outerHTML.slice(0,90);
       if (node.matches('svg')) {
@@ -110,7 +111,7 @@ async function captureFixture(state) {
   let requests = 0;
   const server = https.createServer({key:await fs.readFile(key),cert:await fs.readFile(cert)}, (_, response) => {
     requests++;
-    response.writeHead(200, {'Content-Type':'text/html', 'Set-Cookie':'test=redacted; HttpOnly',
+    response.writeHead(200, {'Content-Type':'text/html', 'Set-Cookie':requests === 1 ? 'test=redacted; Secure' : 'test=redacted; HttpOnly',
       'Strict-Transport-Security':`max-age=${requests === 1 ? 60 : 31536000}`});
     response.end('<title>Loopback fixture</title>');
   });
@@ -174,6 +175,7 @@ async function checkCapturedViews(page, cli, visit, fixtureServer) {
   await waitForText(page,'#overview-coverage','Application evidence required');
   await waitForText(page,'#overview-coverage','HTTPS headers (HSTS)');
   await waitForText(page,'#overview-coverage','Cookie Secure flag');
+  await waitForText(page,'#change-list','0 cookies with Secure');
   await visit('coverage');
   const scope = page.locator('#coverage tbody tr');
   const captureRow = scope.filter({hasText:'HTTPS capture'});
@@ -183,6 +185,8 @@ async function checkCapturedViews(page, cli, visit, fixtureServer) {
   await visit('site');
   await waitForText(page,'#policy-results','HSTS');
   await visit('compare');
+  await waitForText(page,'#deltas','1 cookie with Secure');
+  await waitForText(page,'#deltas','0 cookies with Secure');
   await page.waitForFunction(() =>
     document.querySelector('#deltas')?.textContent.replace(/[^0-9]/g, '').includes('31536000'));
   await visit('coverage');

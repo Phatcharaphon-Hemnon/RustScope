@@ -380,7 +380,10 @@ fn print_change(out: &mut impl Write, change: &Value, indent: &str) -> io::Resul
             " · {} → {} {}",
             compact_value(&delta["before"]),
             compact_value(&delta["after"]),
-            safe_field(&delta["unit"])
+            match delta["unit"].as_str() {
+                Some("cookies") => String::from("cookies with Secure"),
+                _ => safe_field(&delta["unit"]),
+            }
         )?;
     }
     writeln!(out)

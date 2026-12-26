@@ -1426,7 +1426,7 @@
         const delta = change.delta;
         if (state !== 'not_comparable' && delta && delta.before !== delta.after) {
           const value = n => delta.unit === 'seconds' && n === 31536000 ? '1 year' :
-            Number(n).toLocaleString()+' '+delta.unit;
+            Number(n).toLocaleString()+' '+deltaUnit(delta, n);
           row.before = value(delta.before);
           row.after = value(delta.after);
         }

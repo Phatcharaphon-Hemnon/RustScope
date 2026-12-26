@@ -158,7 +158,7 @@ function renderSite(data) {
   const fields = {
     max_age_seconds:'Maximum age', shared_max_age_seconds:'Shared cache maximum age',
     include_subdomains:'Include subdomains', http_only_count:'HttpOnly cookies',
-    set_cookie_count:'Set-Cookie fields', secure_count:'Secure cookies',
+    set_cookie_count:'Set-Cookie fields', secure_count:'Cookies with Secure',
     explicit_same_site_count:'Cookies with explicit SameSite',
     same_site_none_without_secure_count:'SameSite=None without Secure',
     unreadable_count:'Unreadable fields', enforced_count:'Enforcement policies',
@@ -183,6 +183,11 @@ function renderSite(data) {
       : el('p', 'Policy details are unavailable for this capture.', {className:'muted'}));
 }
 
+function deltaUnit(delta, count) {
+  if (delta.unit !== 'cookies') return delta.unit;
+  return count === 1 ? 'cookie with Secure' : 'cookies with Secure';
+}
+
 function renderDeltas(data) {
   const target = byId('deltas');
   const changes = array(data?.diff?.changes).filter(change =>
@@ -197,7 +202,7 @@ function renderDeltas(data) {
       if (!change[side]) return 'No evidence';
       const record = el('div');
       const measure = change.delta?.[side];
-      if (typeof measure === 'number') record.append(el('div', `${displayNumber(measure)} ${change.delta.unit}`));
+      if (typeof measure === 'number') record.append(el('div', `${displayNumber(measure)} ${deltaUnit(change.delta, measure)}`));
       record.append(chip(change[side].verdict));
       return record;
     };
