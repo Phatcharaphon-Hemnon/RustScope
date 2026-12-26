@@ -100,7 +100,10 @@ pub(super) struct Metrics {
 
 impl Metrics {
     pub fn cache_hit_rate(&self) -> Option<f64> {
-        (self.cache_checks > 0).then(|| self.cache_hits as f64 / self.cache_checks as f64)
+        if self.cache_checks == 0 {
+            return None;
+        }
+        Some(self.cache_hits as f64 / self.cache_checks as f64)
     }
 }
 
