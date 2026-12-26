@@ -1,6 +1,6 @@
 # Run checks and compare builds
 
-Start with a URL to see what a visitor’s browser receives. Add test results from your application when you need to check what happened on the server.
+Start with a URL to see what a visitorâ€™s browser receives. Add test results from your application when you need to check what happened on the server.
 
 ## Check one HTTPS response
 
@@ -11,7 +11,7 @@ rustscope check https://example.org/
 rustscope viz
 ```
 
-RustScope makes one GET with a 15-second timeout. It skips redirects and retries. If the server redirects, you see the redirect response. To check the destination, enter its URL separately.
+RustScope makes one GET with a 15-second timeout. A timeout exits with code 2 before producing a report. It skips redirects and retries. If the server redirects, you see the redirect response. To check the destination, enter its URL separately.
 
 | Check | Pass condition | When evidence is missing |
 | --- | --- | --- |
@@ -59,7 +59,7 @@ Use `history` to find exact run IDs when newer checks have arrived. The workbenc
 | `persistent` | Keep the issue open. The check still fails. |
 | `not_comparable` | Check the policy and collect matching evidence before deciding. |
 
-A fix needs a distinct evidence reference. If the earlier capture has a timestamp, the new one must be later. Untimed bundles need different build IDs and evidence references. A missing check or a stale capture can’t verify a fix.
+A fix needs a distinct evidence reference. If the earlier capture has a timestamp, the new one must be later. Untimed bundles need different build IDs and evidence references. A missing check or a stale capture canâ€™t verify a fix.
 
 ## Review and export
 
@@ -77,13 +77,13 @@ Use `report` to save a full result you can reopen. Use `export` for a selection 
 
 URL checks and browser checks save automatically. For an offline CLI check, add `--save` or save a result later with `rustscope save result.json`. Both interfaces read `workbench.sqlite` in the state directory. RustScope also writes JSON under `url-reports`. Set `RUSTSCOPE_STATE` to use a different directory.
 
-The workbench shows 50 history entries per page. It checks for updates every five seconds while the evidence view is visible and you’re outside an editor. If an older version stored reviews in your browser, open the saved run at the original browser origin and select **Import browser reviews**. Only matching runs and check signatures can receive those decisions.
+The workbench shows 50 history entries per page. It checks for updates every five seconds while the evidence view is visible and youâ€™re outside an editor. If an older version stored reviews in your browser, open the saved run at the original browser origin and select **Import browser reviews**. Only matching runs and check signatures can receive those decisions.
 
 For shared reports, see [Accounts and projects](PROJECTS.md). Use `rustscope history PROJECT` for project imports.
 
 ## Collect application evidence in CI
 
-The [two-build demo](../README.md#try-all-six-checks-locally) shows how to generate a bundle without writing JSON by hand. The [demo app](../examples/demo-app/main.rs) tests a role’s access, runs a parameterized SQLite query, and records a sign-in event. The [runner](../examples/demo-app/run.py) adds one local HTTPS response per build. Its temporary certificate authority applies only to the loopback fixtures.
+The [two-build demo](../README.md#try-all-six-checks-locally) shows how to generate a bundle without writing JSON by hand. The [demo app](../examples/demo-app/main.rs) tests a roleâ€™s access, runs a parameterized SQLite query, and records a sign-in event. The [runner](../examples/demo-app/run.py) adds one local HTTPS response per build. Its temporary certificate authority applies only to the loopback fixtures.
 
 For your own deployment, have the test job export sanitized observations. Pair them with a URL from **the same build**. RustScope relies on the build identity your job supplies.
 

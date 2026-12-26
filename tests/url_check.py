@@ -2,6 +2,7 @@
 
 import json
 import os
+import socket
 import ssl
 import sqlite3
 import subprocess
@@ -155,6 +156,16 @@ def exercise(folder):
     next_key, next_cert = make_certificate(folder, 31)
     state = folder / "state"
     env = dict(os.environ, RUSTSCOPE_STATE=str(state), RUSTSCOPE_TEST_CA_PEM=str(cert))
+    # Leave the TLS handshake pending until the client's 15-second deadline.
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        target = f"https://127.0.0.1:{listener.getsockname()[1]}/"
+        result = subprocess.run([binary, "check", target, "--format", "json"],
+                                capture_output=True, timeout=25, env=env)
+        assert result.returncode == 2 and not result.stdout, result
+        assert b"HTTPS request timed out" in result.stderr, result.stderr
+        assert b"https_certificate_rejected" not in result.stderr
     run_checks(key, cert, next_key, next_cert, state, env, binary)
 
 
@@ -201,7 +212,10 @@ def run_checks(key, cert, next_key, next_cert, state, env, binary):
         assert view(binary, env)["result"] == report
         browser = view(binary, env, url)
         assert browser["baseline"] == report
-        assert [item["verdict"] for item in browser["result"]["checks"]] == list(checks.values())
+        def verdicts(result):
+            return {item["id"]: item["verdict"] for item in result["checks"]}
+
+        assert verdicts(browser["result"]) == verdicts(report)
         latest = subprocess.run([binary, "report", "latest", "--format", "json"],
                                 capture_output=True, timeout=15, env=env, check=True)
         assert json.loads(latest.stdout) == browser["result"]
