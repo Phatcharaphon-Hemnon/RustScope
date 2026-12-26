@@ -65,7 +65,24 @@ def test_response_context(server, command, env, redirect_report):
     return text
 
 
+def decision(report, rule, verdict, reason):
+    key = f"{rule}/{report['source']['endpoint']}"
+    item = {c["id"]: c for c in report["checks"]}[key]
+    assert (item["rule_id"], item["verdict"], item["reason"]) == (rule, verdict, reason), item
+    return item
+
+
 def test_policy_facts(server, command, env, rejected):
+    gap = "insufficient_evidence"
+    decision(rejected, "A04-URL", "fail", "https_certificate_rejected")
+    decision(rejected, "A02-02", gap, "no_https_response")
+    decision(rejected, "A07-URL", gap, "no_https_response")
+    for age, verdict, reason in ((31536000, "pass", "policy_satisfied"),
+                                 (31535999, "fail", "policy_violation")):
+        server.response = (200, [("Strict-Transport-Security", f"max-age={age}")])
+        report, _ = capture(command, env)
+        item = decision(report, "A02-02", verdict, reason)
+        assert item["observed"]["max_age_seconds"] == age
     assert rejected["source"]["policies"]["cookies"]["state"] == "unavailable"
     server.response = (200, [
         ("Content-Security-Policy-Report-Only", "default-src 'self'; report-uri /policy_secret"),
@@ -80,6 +97,7 @@ def test_policy_facts(server, command, env, rejected):
         ("Cache-Control", "max-age=60, private, must-revalidate"),
     ])
     report, text = capture(command, env)
+    decision(report, "A07-URL", "fail", "visible_cookie_missing_secure")
     policies = report["source"]["policies"]
     assert policies["csp"]["state"] == "report_only"
     assert policies["hsts"]["state"] == "conflicting"
@@ -103,6 +121,8 @@ def test_policy_facts(server, command, env, rejected):
     report, output = capture(command, env)
     assert report["source"]["policies"]["cookies"]["state"] == "absent"
     assert next(c for c in report["checks"] if c["rule_id"] == "A07-URL")["verdict"] == "insufficient_evidence"
+    decision(report, "A02-02", "fail", "policy_violation")
+    decision(report, "A07-URL", gap, "no_set_cookie_in_response")
     return text + output
 
 
@@ -174,6 +194,10 @@ def run_checks(key, cert, next_key, next_cert, state, env, binary):
             "A01-01": "insufficient_evidence", "A02-02": "fail", "A04-URL": "pass",
             "A05-01": "insufficient_evidence", "A07-URL": "pass", "A09-01": "insufficient_evidence"
         }, checks
+        gap = decision(report, "A01-01", "insufficient_evidence", "missing_route_role_policy_and_ci_assertion")
+        assert gap["observed"] is None and not gap["evidence_refs"]
+        decision(report, "A04-URL", "pass", "observed_https_certificate_validated")
+        decision(report, "A07-URL", "pass", "visible_cookies_have_secure")
         assert view(binary, env)["result"] == report
         browser = view(binary, env, url)
         assert browser["baseline"] == report

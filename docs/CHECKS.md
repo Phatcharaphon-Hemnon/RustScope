@@ -93,14 +93,18 @@ rustscope check https://example.org/ --bundle build.json --format json --fail-on
 
 Use [release 42](../examples/release-42.json) as a version 1 bundle example. The table shows what each bundle rule needs. Some rules check more than their URL counterparts.
 
-| Rule | Input from the application | RustScope checks |
-| --- | --- | --- |
-| A01-01 | Route, role, configured permission and CI result | Both permissions agree with the access policy |
-| A02-02 | Captured HTTPS response headers | HSTS max-age meets the configured minimum |
-| A04-04 | Exported TLS minimum and certificate validation result | Version and certificate satisfy policy |
-| A05-01 | SQLx call-site metadata and CI assertion | Both report parameter binding for the named call site |
-| A07-07 | Redacted session cookie attributes and configured lifetime | Flags, SameSite and both lifetimes match policy |
-| A09-01 | Completed CI sign-in and complete audit window | The correlated event has a timestamp in the window and the expected outcome |
+A complete observation can establish a failure. For example, an empty audit window covering the completed sign-in shows that the required event was missing. An incomplete window leaves that question open. RustScope labels `insufficient_evidence` as **Not assessed**.
+
+| Check and source | Pass | Fail | Not assessed |
+| --- | --- | --- | --- |
+| A01-01 bundle | Configuration and CI both match the route and role policy, including an expected denial | Either decision contradicts policy | URL alone, different route or missing assertion |
+| A02-02 HTTPS response | HSTS max-age reaches 31,536,000 seconds by default | 31,535,999 seconds or a missing header on a validated response | No validated response |
+| A04-URL HTTPS certificate | Certificate validates for this endpoint | Certificate rejected | A timeout alone cannot establish rejection |
+| A04-04 bundle | Valid certificate and TLS minimum meets policy | TLS minimum below policy or invalid certificate | Timed-out capture |
+| A05-01 bundle | SQLx call site uses bound parameters and CI confirms binding | Explicitly unbound query or failed assertion | Missing call site |
+| A07-URL HTTPS cookies | All visible cookies have Secure | Any visible cookie lacks Secure | No cookies visible |
+| A07-07 bundle | Secure, HttpOnly and SameSite match policy and both session lifetimes are within the limit | Any flag differs or either lifetime exceeds the limit | Missing session metadata |
+| A09-01 bundle | One correlated sign-in event in the complete window has the expected outcome | Completed sign-in with no matching event in a complete window | Stale build or incomplete window |
 
 1. Set the project, environment, revision, and build ID. Declare every expected control, even when its capture failed.
 2. Match each observation to a control by `rule_id` and `resource`. Use stable resource aliases, a unique `ref`, the revision and build ID, and a `complete` flag.

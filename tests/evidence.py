@@ -169,7 +169,56 @@ def test_group_provenance(actions, result, folder):
     assert all(item["basis"] == "suggested" and item["location"] is None for item in url_actions)
 
 
+def test_control_decisions(folder):
+    fixture = folder / "control.json"
+    source = json.loads((ROOT / "examples/release-42.json").read_text())
+    gap = "insufficient_evidence"
+
+    def check(rule, verdict="pass", *, policy=None, stale=False, **fields):
+        control = next(c for c in source["controls"] if c["rule_id"] == rule)
+        resource = control["resource"]
+        observation = next(o for o in source["observations"]
+                           if (o["rule_id"], o["resource"]) == (rule, resource))
+        expected = {**control["expected"], **(policy or {})}
+        data = {**observation["data"], **fields}
+        capture = {**observation, "data": data}
+        if stale:
+            capture["build_id"] = "41"
+        bundle = {**source, "controls": [{**control, "expected": expected}], "observations": [capture]}
+        fixture.write_text(json.dumps(bundle))
+        result = run("check", "--bundle", fixture, "--format", "json")
+        key = f"{rule}/{resource}"
+        item = {c["id"]: c for c in result["checks"]}[key]
+        reason = {"pass": "policy_satisfied", "fail": "policy_violation",
+                  gap: "stale_capture" if stale else "incomplete_or_unsupported_capture"}[verdict]
+        assert (item["rule_id"], item["verdict"], item["reason"]) == (rule, verdict, reason), item
+        assert item["expected"] == expected and capture["ref"] in item["evidence_refs"]
+        assert (item["observed"] is None) == (verdict == gap), item
+        return item
+
+    for rule in ("A01-01", "A04-04", "A05-01", "A07-07", "A09-01"):
+        check(rule)
+    check("A01-01", policy={"allowed": False}, configured_allowed=False, ci_observed_allowed=False)
+    check("A01-01", "fail", configured_allowed=False)
+    check("A01-01", "fail", ci_observed_allowed=False)
+    check("A01-01", gap, ci_observed_allowed=None)
+    check("A01-01", gap, route="/other")
+    check("A04-04", "fail", min_tls="1.1")
+    check("A04-04", gap, timed_out=True)
+    check("A05-01", "fail", parameterized=False)
+    check("A05-01", "fail", ci_assertion_passed=False)
+    check("A05-01", gap, call_site=None)
+    check("A07-07", "fail", http_only=False)
+    check("A07-07", "fail", configured_max_age_seconds=1801)
+    audit = next(o["data"]["audit"] for o in source["observations"] if o["rule_id"] == "A09-01")
+    missing = check("A09-01", "fail", audit={**audit, "events": []})
+    assert missing["observed"] == {"matching_event": False}
+    check("A09-01", gap, audit={**audit, "events": [], "complete": False})
+    check("A09-01", gap, stale=True)
+
+
 def main(folder):
+    test_control_decisions(folder)
     test_ci_identity(folder)
     source = ROOT / "examples/release-42.json"
     before, after = folder / "before.json", folder / "after.json"

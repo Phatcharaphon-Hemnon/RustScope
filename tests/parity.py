@@ -49,6 +49,12 @@ def test():
         assert view["result"] == first
         assert view["id"] == json.loads(cli("history", "--format", "json"))["history"][0]["id"]
         second = api("check", bundle=json.loads(after.read_text()), fail_on="incomplete")
+        independent = json.loads(cli("check", "--bundle", after, "--format", "json"))
+
+        def decisions(report):
+            return {c["id"]: (c["verdict"], c["reason"]) for c in report["checks"]}
+
+        assert decisions(independent) == decisions(second["result"])
         assert second["result"]["gate"]["triggered"]
         assert second["diff"]["counts"]["verified_fixed"] == 10
         assert json.loads(cli("report", "latest", "--format", "json")) == second["result"]
