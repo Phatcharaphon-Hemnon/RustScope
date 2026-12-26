@@ -126,7 +126,7 @@
       margin-bottom:var(--space-0-5);
       font-size:var(--text-sm);
     }
-    #sections button:nth-child(5),#sections button:last-child {
+    #sections [data-page=hardcore] {
       margin-top:var(--space-6);
     }
     #sections button[aria-pressed=true] {
@@ -914,6 +914,12 @@
     #sections #section-toggle {
       display:none;
     }
+    #sections #more-sections button {
+      padding-inline-start:var(--space-6);
+    }
+    #more-toggle[aria-expanded=true] svg {
+      transform:rotate(180deg);
+    }
     #section-options {
       display:contents;
     }
@@ -1009,7 +1015,7 @@
         <details id="history-search-picker" hidden>
           <summary>Search history <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
           <form class="panel flow" id="history-search-form">
-            <label>Search saved evidence<input id="history-search" type="search" placeholder="Check ID, name, or reference"></label>
+            <label>Search all text in saved local reports<input id="history-search" type="search" placeholder="Check ID, name, or reference"></label>
             <div class="row"><button type="submit">Search</button><button id="clear-history-search" type="button">Clear</button></div>
           </form>
         </details>
@@ -1273,8 +1279,8 @@
       ['findings','Findings','M18 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M16 16l5 5M11 7v3m0 3v.2'],
       ['fixes','Fixes','M14 5a5 5 0 0 0-3 6l-8 8 2 2 8-8a5 5 0 0 0 7-6l-4 4-3-3 4-4z'],
       ['compare','Compare','M8 4v16m8-16v16M3 8h10l-3-3m11 11H11l3 3'],
-      ['timeline','Timeline','M3 5v5h5M4 10a8.5 8.5 0 1 1 1 7M12 7v5l3 2'],
       ['coverage','Coverage','M12 3l8 3v5q0 6-8 10-8-4-8-10V6zM8 12l3 3 5-6'],
+      ['timeline','Timeline','M3 5v5h5M4 10a8.5 8.5 0 1 1 1 7M12 7v5l3 2'],
       ['reports','Reports','M5 3h10l4 4v14H5zM14 3v6h5M9 13h6m-6 4h6'],
       ['hardcore','HARDCORE','M12 3l2 7 7 2-7 2-2 7-2-7-7-2 7-2z'],
     ];
@@ -1287,11 +1293,27 @@
       svg.append(line);
       return svg;
     }
+    const sectionOptions = byId('section-options');
+    const secondary = el('div', '', {id:'more-sections'});
+    function expandMore(open) {
+      secondary.hidden = !open;
+      more.setAttribute('aria-expanded', String(open));
+    }
+    const more = button('More', () => expandMore(secondary.hidden));
+    more.id = 'more-toggle';
+    more.setAttribute('aria-controls', secondary.id);
+    more.prepend(icon('M6 9l6 6 6-6'));
+    expandMore(false);
     for (const [key, name, path] of pages) {
       const node = button(name, () => go(key));
       node.prepend(icon(path));
       node.dataset.page = key;
-      byId('section-options').append(node);
+      if (['site','coverage','timeline','reports'].includes(key)) secondary.append(node);
+      else sectionOptions.append(node);
+    }
+    sectionOptions.querySelector('[data-page=hardcore]').before(more, secondary);
+    function revealCurrentSection() {
+      if (secondary.querySelector('[aria-pressed=true]')) expandMore(true);
     }
     function closeSectionMenu() {
       byId('section-toggle').setAttribute('aria-expanded','false');
@@ -1302,6 +1324,7 @@
       if (!open) closeSectionMenu();
       else {
         byId('section-toggle').setAttribute('aria-expanded','true');
+        revealCurrentSection();
         byId('sections').classList.add('menu-open');
       }
     });
@@ -1316,8 +1339,9 @@
       ui.page = key;
       closeSectionMenu();
       byId('section-toggle').querySelector('span').textContent = pages.find(([id]) => id === key)?.[1] || 'Overview';
-      for (const node of byId('section-options').children)
+      for (const node of sectionOptions.querySelectorAll('[data-page]'))
         node.setAttribute('aria-pressed',String(key === node.dataset.page));
+      revealCurrentSection();
       for (const node of document.querySelectorAll('[data-view]')) node.hidden = node.dataset.view !== key;
       byId('check-panel').hidden = key !== 'check';
       byId('new-check').hidden = !ui.data || !byId('project-workspace').hidden;

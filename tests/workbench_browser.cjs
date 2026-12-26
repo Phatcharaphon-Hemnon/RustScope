@@ -210,7 +210,13 @@ async function checkCapturedViews(page, cli, visit, fixtureServer) {
   await waitForText(page, '#release', 'HTTPS assessment  /  Application evidence');
   await visit('coverage');
   await waitForText(page,'#scope-rows','Application evidence');
-  assert.ok((await cli('coverage', combinedRun)).rows.some(row => row.category === 'A02:2025' && row.source === 'url'));
+  const combinedRows = (await cli('coverage', combinedRun)).rows;
+  assert.ok(combinedRows.some(row => row.category === 'A02:2025' && row.source === 'url'));
+  for (const [source, label] of [['url','HTTPS capture'], ['application','Application evidence']]) {
+    const expected = combinedRows.filter(row => row.source === source).length;
+    assert.ok(expected > 0);
+    assert.equal(await page.locator('#scope-rows td').getByText(label,{exact:true}).count(), expected);
+  }
   await open(urlRun, urlReport.build_id);
   await visit('timeline');
   await waitForText(page,'#timeline-list','Verified fixed');
@@ -224,7 +230,13 @@ async function checkOverviewLayout(page) {
     const issues = await page.locator('#overview-coverage').evaluate(async table => {
       await document.fonts.ready;
       const errors = [];
-      for (const badge of table.querySelectorAll('td .chip')) {
+      const badges = table.querySelectorAll('td .chip');
+      const rows = table.querySelectorAll('tbody tr');
+      if (!rows.length || badges.length !== rows.length) errors.push(['Expected one verdict per row', badges.length]);
+      const audit = [...table.querySelectorAll('td')].find(cell => cell.textContent.startsWith('A09'));
+      if (!audit || audit.scrollWidth > audit.clientWidth || audit.getBoundingClientRect().right > innerWidth + 1)
+        errors.push('A09 category missing or clipped');
+      for (const badge of badges) {
         const range = document.createRange();
         range.selectNodeContents(badge);
         const lines = range.getClientRects();
@@ -337,6 +349,12 @@ async function test() {
     await noHorizontalOverflow(page);
 
     assert.ok(await page.locator('#section-toggle').isHidden());
+    const more = page.getByRole('button',{name:'More',exact:true});
+    const secondary = ['site','coverage','timeline','reports'];
+    await more.waitFor();
+    assert.equal(await more.getAttribute('aria-expanded'),'false');
+    assert.deepEqual(await page.locator('#more-sections [data-page]').evaluateAll(
+      nodes => nodes.map(node => node.dataset.page)), secondary);
     const visit = async name => {
       const tab = page.locator('#sections [data-page="' + name + '"]');
       const toggle = page.locator('#section-toggle');
@@ -346,6 +364,14 @@ async function test() {
         assert.equal(await toggle.getAttribute('aria-expanded'),'true');
         await checkSizes(page);
       }
+      if (secondary.includes(name) && await tab.isHidden()) {
+        await more.focus();
+        await page.keyboard.press('Space');
+        assert.equal(await more.getAttribute('aria-expanded'),'true');
+        await page.keyboard.press('Tab');
+        assert.equal(await page.evaluate(() => document.activeElement.dataset.page),'site');
+      }
+      assert.ok(await tab.isVisible());
       await tab.focus();
       await page.keyboard.press('Enter');
       assert.equal(await tab.getAttribute('aria-pressed'), 'true');
@@ -370,6 +396,11 @@ async function test() {
     assert.equal(await page.locator('#sections [data-page=findings]').getAttribute('aria-pressed'), 'true');
     await visit('coverage');
     await waitForText(page,'#scope-rows','A01');
+    await more.click();
+    assert.ok(await page.locator('[data-page=coverage]').isHidden());
+    await page.locator('#new-check').click();
+    await page.locator('#new-check').click();
+    assert.ok(await page.locator('#overview').isVisible());
     await visit('timeline');
     await waitForText(page,'#timeline-list','41');
     const savedAfter = (await cli('history')).history[0].id;
@@ -405,10 +436,11 @@ async function test() {
 
     await page.setViewportSize({width:390,height:800});
     await page.locator('#section-toggle').click();
+    assert.ok(await page.locator('[data-page=reports][aria-pressed=true]').isVisible());
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('#section-toggle').getAttribute('aria-expanded'),'false');
     assert.equal(await page.evaluate(() => document.activeElement.id),'section-toggle');
-    for (const route of ['overview','site','coverage','timeline','compare','fixes','findings','reports','hardcore']) {
+    for (const route of ['overview','site','coverage','timeline','reports','compare','fixes','findings','hardcore']) {
       await visit(route);
       await noHorizontalOverflow(page);
       await checkSizes(page);

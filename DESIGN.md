@@ -141,7 +141,7 @@ Use radius xs (0.125rem) for tiny details, sm (0.25rem) for small insets, md (0.
 
 ## Components
 
-- **Navigation** uses a selected surface and an explicit accessible state.
+- **Navigation** uses a selected surface and an explicit accessible state. Keep Overview, Findings, Fixes and Compare primary. Expand More for an active Site, Coverage, Timeline or Reports view. Keep optional HARDCORE review separate.
 - **Change rows** pair a labeled status with the finding and its evidence detail. The whole row opens the finding.
 - **Coverage tables** use shadcn/ui React buttons, badges and table components. Keep source and verdict readable at narrow widths.
 - **Inputs and actions** use shared control sizes, padding and focus treatment. First-run inputs and the primary action use the large control size.

@@ -12,6 +12,8 @@ rustscope viz
 
 Enter an HTTPS URL you control and click **Run check**. You don’t need an account, an evidence file, or an AI model.
 
+Use Overview, Findings, Fixes and Compare to review a build. Expand **More** for Site, Coverage, Timeline and Reports. HARDCORE provides optional local review.
+
 Prefer the terminal? Replace the example URL with yours.
 
 ```sh
