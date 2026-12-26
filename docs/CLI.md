@@ -4,6 +4,10 @@ Run `rustscope --help` for usage and the supported OWASP categories, or `rustsco
 
 ## Check evidence and compare results
 
+For an **HTTPS assessment**, use only an authorized URL. One HTTPS request checks certificate validation, HSTS and the Secure flag on cookies returned here. Redirects are not followed. Other response policy observations are supplemental and do not affect verdicts.
+
+Access control, SQL binding and audit logs require application evidence. Add `--bundle FILE` from the same deployment to evaluate both sources together. Omit the URL to evaluate the bundle offline. A missing access control test leaves A01 **Not assessed**. It tells you nothing about whether the application granted access.
+
 ```sh
 rustscope check --bundle examples/release-41.json --format json > before.json
 rustscope check --bundle examples/release-42.json --format json > after.json

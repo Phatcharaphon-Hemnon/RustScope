@@ -12,6 +12,12 @@ const CHECK_HELP: &str = "Usage: rustscope check HTTPS_URL [--bundle FILE] [--fo
        [--mode standard|hardcore] [--local-model MODEL]
        [--fail-on fail|incomplete] [--min-severity LEVEL] [--junit FILE] [--save] [--use-policy]
 
+HTTPS assessment: use only an authorized URL.
+One HTTPS request checks certificate validation, HSTS and the Secure flag on cookies returned here.
+Redirects are not followed. Other response policy observations are supplemental and do not affect verdicts.
+Access control, SQL binding and audit logs require application evidence.
+Add --bundle FILE for the same deployment or omit the URL to check the bundle offline.
+
 Use --local-model with hardcore mode for advisory review.
 LEVEL is informational, low, medium, high, or critical. A minimum severity alone enables the fail gate.
 Exit 0 means completed, 1 means the gate triggered, and 2 means an error.";

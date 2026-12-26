@@ -1009,13 +1009,13 @@
     <section class="panel row spread" id="migration" hidden><span>This browser has legacy review decisions for this report.</span><button id="migrate" type="button">Import browser reviews</button></section>
     <button id="newer" hidden>New run available · open latest</button>
     <section class="panel flow" id="check-panel" hidden aria-labelledby="check-heading">
-      <div class="panel-heading"><h2 id="check-heading">Website URL</h2></div>
+      <div class="panel-heading"><h2 id="check-heading">HTTPS assessment</h2></div>
       <form id="check-form" class="flow">
         <div class="url-line">
           <label><span class="sr-only">Authorized HTTPS URL</span><input id="check-url" type="url" inputmode="url" placeholder="https://example.com/" autocomplete="off" aria-describedby="request-scope"></label>
           <button type="submit" class="primary">Run check</button>
         </div>
-        <p class="muted" id="request-scope">Use an HTTPS address you control. RustScope makes one request and never follows redirects.</p>
+        <p class="muted" id="request-scope">Use only an authorized HTTPS address. One HTTPS request checks certificate validation, HSTS and the Secure flag on cookies returned here. Redirects are not followed. Access control, SQL binding and audit logs require application evidence.</p>
         <p id="check-status" role="status" aria-live="polite" hidden></p>
         <details id="bundle-picker">
           <summary>Add application evidence</summary>
@@ -1069,7 +1069,7 @@
         <details id="unverified-history" hidden><summary>Open history without current evidence</summary><div></div></details>
       </section>
       <section class="flow" data-view="site">
-        <h2>HTTPS response</h2><div id="policy-results"></div>
+        <h2>HTTPS response</h2><p class="muted">Other response policy observations are supplemental and do not affect verdicts.</p><div id="policy-results"></div>
         <h3>Capture details</h3><div id="capture"></div>
       </section>
       <section class="flow" data-view="coverage">
@@ -1292,8 +1292,6 @@
       for (const node of document.querySelectorAll('[data-view]')) node.hidden = node.dataset.view !== key;
       byId('check-panel').hidden = key !== 'check';
       byId('new-check').hidden = !ui.data || !byId('project-workspace').hidden;
-      if (key === 'check' && !ui.data) byId('check-heading').textContent = 'Website URL';
-      else if (key === 'check') byId('check-heading').textContent = 'Check another URL';
       byId('new-check').textContent = key === 'check' ? 'Back to report' : 'New check';
       if (key !== 'check') byId('new-check').prepend(icon('M12 5v14M5 12h14'));
       byId('sections').hidden = !ui.data;
@@ -1520,9 +1518,12 @@
       }
       byId('title').textContent = result.project;
       const fromUrl = result.source?.kind === 'https_url';
+      const combined = fromUrl && result.source.origin != null;
       const status = result.source?.status_code;
       byId('release').textContent = [
-        fromUrl ? 'HTTPS observation' : result.environment,
+        fromUrl && 'HTTPS assessment',
+        (!fromUrl || combined) && 'Application evidence',
+        !fromUrl && result.environment,
         fromUrl && result.environment === 'url' ? `Capture ${recordBuild(result)}` : `Build ${recordBuild(result)}`,
         fromUrl ? (status == null ? 'No HTTP response' : `HTTP ${status}`) : `Revision ${result.revision}`,
         !fromUrl && baseline && `Baseline ${recordBuild(baseline)}`,
@@ -1610,7 +1611,8 @@
           checks.filter(check => scope(check) && check.verdict === verdict).length)];
         coverageNode.append(table(['Evidence scope',...verdicts.map(label)], [
           counts('HTTPS observation', check => check.resource === endpoint),
-          counts('Application bundle', check => check.resource !== endpoint),
+          ...(result.source.origin != null
+            ? [counts('Application bundle', check => check.resource !== endpoint)] : []),
         ]));
       }
       for (const [title, counts] of [['Category',coverage?.categories], ['Rule',coverage?.rules]]) {

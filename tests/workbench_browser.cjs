@@ -141,6 +141,9 @@ async function checkCapturedViews(page, cli, visit, fixtureServer) {
   };
   await visit('overview');
   await open(urlRun, urlReport.build_id);
+  await waitForText(page, '#release', 'HTTPS assessment');
+  assert.doesNotMatch(await page.locator('#release').innerText(), /Application evidence/i);
+  assert.ok(urlCoverage.some(row => row.category === 'A01:2025' && row.verdict === 'insufficient_evidence'));
   await visit('site');
   await waitForText(page,'#policy-results','HSTS');
   await visit('compare');
@@ -149,6 +152,7 @@ async function checkCapturedViews(page, cli, visit, fixtureServer) {
   await visit('coverage');
   await waitForText(page,'#scope-rows','Not assessed');
   await open(combinedRun, combined.build_id);
+  await waitForText(page, '#release', 'HTTPS assessment  /  Application evidence');
   await visit('coverage');
   await waitForText(page,'#scope-rows','Application evidence');
   assert.ok((await cli('coverage', combinedRun)).rows.some(row => row.category === 'A02:2025' && row.source === 'url'));
@@ -189,6 +193,14 @@ async function test() {
     await page.goto(url);
     await waitForText(page,'#release','Run a check');
     assert.ok(await page.locator('#workbench').isHidden());
+    const checkScope = async () => {
+      await waitForText(page, '#check-heading', 'HTTPS assessment');
+      const scope = await page.locator('#request-scope').innerText();
+      for (const phrase of ['authorized', 'One HTTPS request', 'certificate validation', 'HSTS',
+        'Secure flag', 'Redirects are not followed', 'Access control', 'SQL binding', 'audit logs',
+        'application evidence']) assert.ok(scope.includes(phrase), phrase);
+    };
+    await checkScope();
     await checkSizes(page);
 
     const before = await cli('check','--bundle',fixture(41),'--save');
@@ -196,11 +208,14 @@ async function test() {
     assert.deepEqual(await page.evaluate(() => window.currentAssessment()), before);
 
     await page.locator('#new-check').click();
+    await checkScope();
     const bundlePicker = page.locator('#bundle-picker > summary');
     if (await bundlePicker.count()) await bundlePicker.click();
     await page.locator('#check-bundle').setInputFiles(fixture(42));
     await page.locator('#check-form button.primary').click();
     await waitForText(page,'#release','Build 42');
+    await waitForText(page, '#release', 'Application evidence');
+    assert.doesNotMatch(await page.locator('#release').innerText(), /HTTPS|request/i);
     assert.equal(await page.locator('#check-bundle').inputValue(), '');
     const after = await cli('report','latest');
     assert.equal(String(after.build_id),'42');
