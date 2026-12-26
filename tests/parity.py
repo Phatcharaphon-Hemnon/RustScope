@@ -60,6 +60,10 @@ def test():
         assert json.loads(cli("report", "latest", "--format", "json")) == second["result"]
         assert json.loads(cli("diff", "previous", "latest", "--format", "json")) == second["diff"]
         key = "A02-02/accounts-https"
+        change = next(row for row in second["diff"]["changes"] if row["id"] == key)
+        for side, report in (("before", first), ("after", independent)):
+            saved = next(c for c in report["checks"] if c["id"] == key)
+            assert change[side]["observed"] == saved["observed"]
         api("review", id=second["id"], check_ids=[key], decision="confirmed", author="Web", rationale="Review accounts")
         rows = json.loads(cli("findings", "--decision", "confirmed", "--search", "Review accounts", "--format", "json"))
         assert [row["id"] for row in rows] == [key], rows

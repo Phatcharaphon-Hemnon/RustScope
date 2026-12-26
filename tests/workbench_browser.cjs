@@ -110,12 +110,38 @@ async function captureFixture(state) {
   let requests = 0;
   const server = https.createServer({key:await fs.readFile(key),cert:await fs.readFile(cert)}, (_, response) => {
     requests++;
-    response.writeHead(200, {'Content-Type':'text/html',
+    response.writeHead(200, {'Content-Type':'text/html', 'Set-Cookie':'test=redacted; HttpOnly',
       'Strict-Transport-Security':`max-age=${requests === 1 ? 60 : 31536000}`});
     response.end('<title>Loopback fixture</title>');
   });
   await new Promise((resolve, reject) => server.once('error',reject).listen(0,'127.0.0.1',resolve));
   return {server,cert,url:`https://127.0.0.1:${server.address().port}/`,requests:() => requests};
+}
+
+async function checkDetailVariants(page) {
+  // Exercise saved records that the current example pair does not produce.
+  const views = await page.evaluate(() => {
+    const render = item => {
+      detail(item);
+      return document.querySelector('#detail').innerText;
+    };
+    const audit = ui.items.find(item => item.check.rule_id === 'A09-01');
+    const stale = render({...audit, change:{status:'not_comparable', reason:'candidate_insufficient_evidence'},
+      check:{...audit.check, verdict:'insufficient_evidence', reason:'stale_capture', observed:null}});
+    const missing = render({...audit, missing:true, change:{status:'not_comparable', reason:'candidate_control_missing'}});
+    const account = ui.items.find(item => item.id === 'A02-02/accounts-https');
+    const legacy = render({...account, change:{status:'new', reason:'no_baseline_failure'},
+      check:{...account.check, fix:null, verify:null, location:null, evidence_refs:null}});
+    const passed = render(ui.items.find(item => item.id === 'A01-01/orders-viewer'));
+    detail(ui.items.find(item => item.id === ui.selected));
+    return {stale, missing, legacy, passed};
+  });
+  assert.match(views.stale, /The audit evidence belongs to another build\. Collect a fresh sign-in audit for build 42\./);
+  assert.match(views.missing, /No record in the candidate build/);
+  assert.doesNotMatch(views.missing, /How to fix|Verified fixed/);
+  assert.match(views.legacy, /New failure/);
+  assert.match(views.legacy, /How to fix\s+Not recorded in this report\./);
+  assert.match(views.passed, /Passed . Route authorization[\s\S]*Unchanged[\s\S]*Build 41[\s\S]*Build 42/);
 }
 
 async function checkCapturedViews(page, cli, visit, fixtureServer) {
@@ -126,7 +152,7 @@ async function checkCapturedViews(page, cli, visit, fixtureServer) {
   const urlCoverage = (await cli('coverage', urlRun)).rows;
   assert.equal(urlCoverage.length, 6);
   assert.equal(urlCoverage.filter(row => row.source === 'url').length, 3);
-  assert.equal(urlCoverage.filter(row => row.verdict === 'insufficient_evidence').length, 4);
+  assert.equal(urlCoverage.filter(row => row.verdict === 'insufficient_evidence').length, 3);
   const checkIds = urlCoverage.flatMap(row => row.check_ids);
   assert.equal(checkIds.length, new Set(checkIds).size);
   assert.deepEqual(checkIds.sort(), urlReport.checks.map(check => check.id).sort());
@@ -161,6 +187,25 @@ async function checkCapturedViews(page, cli, visit, fixtureServer) {
     document.querySelector('#deltas')?.textContent.replace(/[^0-9]/g, '').includes('31536000'));
   await visit('coverage');
   await waitForText(page,'#scope-rows','Not assessed');
+  await visit('findings');
+  for (const [rule, phrase] of [
+    ['A07-URL', 'At least one cookie in this response lacked Secure.'],
+    ['A01-01', 'Export the route and role policy'],
+  ]) {
+    await page.locator('#search').fill(rule);
+    await page.locator('#checks button').first().click();
+    const detail = await page.locator('#detail').innerText();
+    assert.ok(detail.includes(phrase), detail);
+    if (rule === 'A07-URL') {
+      assert.match(detail, /What happened[\s\S]*Why it matters[\s\S]*Expected[\s\S]*Observed[\s\S]*How to fix[\s\S]*How to verify/);
+      await page.locator('#detail summary').filter({hasText:'Technical evidence'}).click();
+      assert.match(await page.locator('#detail').innerText(), /visible_cookie_missing_secure/);
+    } else {
+      assert.doesNotMatch(detail, /Why it matters|How to fix/);
+    }
+    assert.doesNotMatch(await page.locator('#detail').innerText(), /test=redacted/);
+  }
+  await page.locator('#search').fill('');
   await open(combinedRun, combined.build_id);
   await waitForText(page, '#release', 'HTTPS assessment  /  Application evidence');
   await visit('coverage');
@@ -335,6 +380,7 @@ async function test() {
     await visit('overview');
     await page.locator('#highlights button').first().click();
     assert.ok(await page.locator('#detail').isVisible());
+    await checkDetailVariants(page);
     await page.locator('#search').fill(checkId);
     await page.locator('#checks button').first().click();
     await page.getByText('Record a decision',{exact:true}).click();

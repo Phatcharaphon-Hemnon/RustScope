@@ -28,6 +28,7 @@ const comparisonReasons = {
   response_context_missing:'A capture lacks comparable response information.',
   response_status_changed:'The HTTP status changed.',
   response_kind_changed:'The response kind or media type changed.',
+  no_failure:'The current check passed and the baseline recorded no failure.',
   no_baseline_failure:'The baseline has no failure for this control.',
   failure_persists:'The current evidence still fails the control.',
   fresh_evidence_satisfies_policy:'Fresh evidence satisfies the same policy.',
@@ -46,6 +47,34 @@ const controlTitle = check => controlDefinition(check.rule_id)?.[0] || check.rul
 const displayReason = reason => comparisonReasons[reason] || label(reason);
 const changeBadge = change => chip(change.trend === 'regression' ? 'regressed' : change.status);
 const displayNumber = value => typeof value === 'number' ? value.toLocaleString() : label(value);
+
+const failureImpact = {
+  'A01-01':'A permission mismatch can block legitimate access or expose a restricted route.',
+  'A02-02':'Browsers may stop requiring HTTPS sooner than the policy allows.',
+  'A04-04':'A weak transport policy can expose data in transit.',
+  'A04-URL':'Clients cannot confirm the identity of the HTTPS endpoint.',
+  'A05-01':'Unbound input can change the meaning of a SQL query.',
+  'A07-07':'Weak session cookie settings can expose a session or keep it active too long.',
+  'A07-URL':'A browser may send a cookie without Secure over an unencrypted connection.',
+  'A09-01':'Missing or incorrect audit events can make a sign-in hard to trace.',
+};
+const notRecorded = 'Not recorded in this report.';
+
+function findingExplanation(check, result) {
+  if (!check.reason) return notRecorded;
+  if (check.reason === 'stale_capture' && check.rule_id === 'A09-01' && result.build_id) {
+    return `The audit evidence belongs to another build. Collect a fresh sign-in audit for build ${result.build_id}.`;
+  }
+  if (check.reason === 'policy_violation') return `${controlTitle(check)} did not meet the recorded policy.`;
+  return displayReason(check.reason);
+}
+
+function changeExplanation(change, result) {
+  if (change.reason === 'candidate_insufficient_evidence' && change.after?.reason) {
+    return findingExplanation(change.after, result);
+  }
+  return change.reason ? displayReason(change.reason) : notRecorded;
+}
 
 function disclosure(title, ...content) {
   const details = el('details', undefined, {className:'flow'});
@@ -174,7 +203,7 @@ function renderDeltas(data) {
     };
     const outcome = el('div');
     outcome.append(changeBadge(change));
-    if (change.status === 'not_comparable') outcome.append(el('p', displayReason(change.reason), {className:'muted'}));
+    if (change.status === 'not_comparable') outcome.append(el('p', changeExplanation(change, data.result), {className:'muted'}));
     return [textAction(controlTitle(check), () => openFinding(check.id)), value('before'), value('after'), outcome];
   })));
 }
@@ -215,7 +244,7 @@ async function renderTimeline(offset = 0) {
       const significant = array(run.changes).filter(change => change.status !== 'unchanged');
       if (significant.length) section.append(table(['Control', 'Change', 'Reason'],
         significant.map(change => [controlTitle(change.after || change.before),
-          changeBadge(change), displayReason(change.reason)])));
+          changeBadge(change), changeExplanation(change, run)])));
       target.append(section);
     }
     const nav = el('div', undefined, {className:'row'});

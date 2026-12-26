@@ -141,7 +141,10 @@ def test_ci_identity(folder):
     after.write_text(json.dumps(run("check", "--bundle", bundle, "--format", "json",
                                    "--fail-on", "incomplete", code=1)), encoding="utf-8")
     changes = run("diff", before, after, "--format", "json")
-    assert changes["changes"][0]["status"] == "not_comparable"
+    change = changes["changes"][0]
+    assert change["status"] == "not_comparable"
+    assert change["after"]["reason"] == "stale_capture"
+    assert change["after"]["observed"] is None
 
 
 def test_group_provenance(actions, result, folder):

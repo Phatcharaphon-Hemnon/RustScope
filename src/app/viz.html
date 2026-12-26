@@ -1198,7 +1198,7 @@
       no_https_response:'No HTTPS response was captured.',
       no_set_cookie_in_response:'The captured response did not include a Set-Cookie header.',
       unreadable_set_cookie:'At least one Set-Cookie header could not be read.',
-      visible_cookie_missing_secure:'At least one readable response cookie lacks the Secure flag.',
+      visible_cookie_missing_secure:'At least one cookie in this response lacked Secure.',
       visible_cookies_have_secure:'The response cookies captured for this endpoint have the Secure flag.',
       missing_route_role_policy_and_ci_assertion:'Route and role policy, effective authorization settings, and CI assertions are missing.',
       missing_query_metadata_and_parameter_binding_assertion:'SQLx call-site metadata and a CI parameter binding assertion are missing.',
@@ -1397,8 +1397,7 @@
           state,
           label:label(state),
           note:missing ? 'No matching record in this run.' :
-            state === 'not_comparable' && change.reason !== 'candidate_insufficient_evidence'
-              ? label(change.reason) : label(check.reason),
+            state === 'not_comparable' ? changeExplanation(change, data.result) : label(check.reason),
         };
         const delta = change.delta;
         if (state !== 'not_comparable' && delta && delta.before !== delta.after) {
@@ -1771,27 +1770,15 @@
       else bulk.append(el('p','No candidate checks in this view.'));
       byId('export').disabled = !ui.filtered.length;
     }
+    function recordedValues(values) {
+      const fields = Object.entries(obj(values));
+      if (!fields.length) return notRecorded;
+      return list(fields.map(([key,value]) => `${label(key)}: ${show(value)}`));
+    }
     function evidence(pane, check) {
-      if (!check) {
-        pane.append(el('p', 'No record in this build.', {className:'muted'}));
-        return;
-      }
-      if (check.reason) pane.append(el('p', label(check.reason)));
-      if (check.verdict === 'insufficient_evidence') {
-        const gap = el('div', undefined, {className:'gap'});
-        gap.append(el('h3','Evidence required'));
-        const required = controlDefinition(check.rule_id)?.[1];
-        if (check.reason === 'incomplete_or_unsupported_capture') {
-          gap.append(el('p','The evaluated result does not identify the missing or unsupported field.'));
-        }
-        if (required) gap.append(el('p', required));
-        if (check.artifact) gap.append(el('p', `Artifact · ${check.artifact}`));
-        if (check.job) gap.append(el('p', `CI job · ${check.job}`));
-        pane.append(gap);
-      }
-      const keys = [...new Set([...Object.keys(obj(check.expected)), ...Object.keys(obj(check.observed))])];
-      if (keys.length) pane.append(table(['Field','Expected','Observed'],
-        keys.map(key => [label(key), check.expected?.[key], check.observed?.[key]])));
+      pane.append(el('code', check.reason || notRecorded));
+      if (check.location) pane.append(el('p', `Source · ${check.location}`));
+      if (check.artifact) pane.append(el('p', `Artifact · ${check.artifact}`));
       if (array(check.evidence_refs).length) pane.append(el('h3','Evidence references'), list(check.evidence_refs));
       if (check.notes) pane.append(el('h3','Notes'), el('p', show(check.notes)));
     }
@@ -1816,28 +1803,52 @@
       }
       pane.append(heading, actions);
       const current = el('section', undefined, {className:'slate'});
-      current.append(el('h3', missing ? `Baseline evidence · ${recordBuild(baseline)}` : 'Decisive evidence'));
-      evidence(current, check);
-      pane.append(current);
-      const fix = el('section', undefined, {className:'slate'});
-      fix.append(el('h3', check.verdict === 'insufficient_evidence' ? 'Collect and verify evidence' : 'Remediation and verification'));
-      if (check.location) fix.append(el('p', `Source · ${check.location}`));
-      if (check.fix && check.verdict !== 'insufficient_evidence') fix.append(el('p', check.fix));
-      if (check.verify) fix.append(el('p', check.verify));
-      if (check.job && check.verdict !== 'insufficient_evidence') fix.append(el('p', `CI job · ${check.job}`));
+      if (missing) {
+        current.append(el('h3', `Baseline evidence · ${recordBuild(baseline)}`), chip(check.verdict));
+      } else if (check.verdict === 'insufficient_evidence') {
+        current.append(el('h3','Missing evidence'), el('p', findingExplanation(check, result)),
+          el('h3','How to collect it'), el('p', check.verify || notRecorded));
+        if (check.reason === 'incomplete_or_unsupported_capture') {
+          current.append(el('p','The evaluated result does not identify the missing or unsupported field.'));
+        }
+        const required = controlDefinition(check.rule_id)?.[1];
+        if (required) current.append(el('p', required));
+      } else if (check.verdict === 'pass') {
+        current.append(el('h3', `Passed · ${controlTitle(check)}`));
+      } else if (check.verdict === 'fail') {
+        current.append(el('h3','What happened'), el('p', findingExplanation(check, result)),
+          el('h3','Why it matters'), el('p', failureImpact[check.rule_id] || notRecorded));
+      }
+      if (check.verdict !== 'insufficient_evidence' || check.observed) {
+        current.append(table(['Expected','Observed'], [[recordedValues(check.expected), recordedValues(check.observed)]]));
+      }
+      if (!missing && check.verdict === 'fail') {
+        current.append(el('h3','How to fix'), el('p', check.fix || notRecorded),
+          el('h3','How to verify'), el('p', check.verify || notRecorded));
+      }
+      if (!missing && check.job) current.append(el('p', `CI job · ${check.job}`));
+      const technical = disclosure('Technical evidence');
+      evidence(technical, check);
+      if (change?.reason) technical.append(el('code', change.reason));
+      current.append(technical);
       const action = array(ui.data.actions).find(value => array(value.check_ids).includes(item.id));
-      if (action) fix.append(button('Copy action and affected checks', () => copy(actionMarkdown(action))));
+      if (action) current.append(button('Copy action and affected checks', () => copy(actionMarkdown(action))));
       const advice = array(result.review?.advice).find(value => value.id === item.id);
-      if (advice) fix.append(el('h3','Model advice'), el('p', show(advice.advice)));
-      pane.append(fix);
+      if (advice) current.append(el('h3','Model advice'), el('p', show(advice.advice)));
+      pane.append(current);
       if (baseline) {
         const comparison = el('section', undefined, {className:'slate'});
         const previous = array(baseline.checks).find(value => value.id === item.id);
         comparison.append(el('h3','Change since baseline'));
-        if (change) comparison.append(chip(change.status), el('p', label(change.reason)));
+        if (change) {
+          comparison.append(chip(change.status));
+          if (!missing && change.reason !== 'candidate_insufficient_evidence') {
+            comparison.append(el('p', changeExplanation(change, result)));
+          }
+        }
         if (!previous) comparison.append(el('p', 'No record in the baseline build.'));
         else if (missing) comparison.append(el('p', 'No record in the candidate build.'));
-        else comparison.append(comparisonTable({build:recordBuild(baseline), check:previous}, {build:recordBuild(result), check}, true));
+        else comparison.append(comparisonTable({build:recordBuild(baseline), check:previous}, {build:recordBuild(result), check}));
         comparison.append(button('Open record comparison', () => selectComparison(item.id)));
         pane.append(comparison);
       }
