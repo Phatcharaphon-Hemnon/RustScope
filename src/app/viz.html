@@ -232,10 +232,10 @@
     .overview-title {
       margin:var(--space-8) var(--space-0) var(--space-3);
     }
-    .overview-title:first-child {
+    #attention .overview-title {
       margin-top:var(--space-0);
     }
-    .panel,.slate,#highlights,#overview-coverage {
+    .panel,.slate,#highlights,#change-list,#overview-coverage {
       border-radius:var(--radius-xl);
       background:var(--paper);
       border:1px solid var(--line);
@@ -251,7 +251,7 @@
     .slate>*+* {
       margin-top:var(--space-2);
     }
-    #highlights,#overview-coverage {
+    #highlights,#change-list,#overview-coverage {
       overflow:hidden;
     }
     #overview-coverage {
@@ -268,6 +268,17 @@
     }
     #overview-coverage td:last-child,#overview-coverage th:last-child {
       width:24%;
+    }
+    #overview-coverage td:first-child,#overview-coverage td:nth-child(3),#overview-coverage small {
+      color:var(--muted);
+    }
+    #overview-coverage small {
+      display:block;
+      font-weight:var(--weight-regular);
+    }
+    @media(min-width:821px){
+      #overview-coverage th:first-child {width:35%}
+      #overview-coverage th:nth-child(3) {width:24%}
     }
     #overview-coverage .chip,#outcomes button {
       font-weight:var(--weight-medium);
@@ -736,8 +747,8 @@
     #overview-coverage td {
       padding:var(--space-2-5) var(--space-1);
     }
-    #overview-coverage td:nth-child(2) {
-      color:var(--muted);
+    #overview-coverage td button {
+      text-align:left;
     }
     #overview-coverage tr:has(button):hover {
       background:var(--raised);
@@ -815,11 +826,11 @@
     #overview-coverage [data-slot=table-container] {
       overflow:visible;
     }
-    #highlights .highlight {
+    #overview .highlight {
       white-space:normal;
       justify-items:start;
     }
-    #highlights .chip {
+    #overview .chip {
       background:none;
       border:none;
       padding:var(--space-0);
@@ -1052,19 +1063,29 @@
     </section>
     <div id="workbench" hidden>
       <section data-view="overview" id="overview">
+        <div id="outcomes"></div>
+        <p id="no-checks" class="muted" hidden>No checks were evaluated.</p>
+        <section id="attention" hidden>
+          <div class="row spread overview-title">
+            <h2>Needs attention</h2>
+            <button class="text-action" data-go="fixes">Review fixes</button>
+          </div>
+          <div id="highlights"></div>
+          <button id="all-findings" class="text-action" data-go="findings" hidden>View all findings</button>
+        </section>
         <div class="row spread overview-title">
-          <h2 id="headline">Run overview</h2>
-          <button class="text-action" data-go="fixes">Review fixes</button>
-        </div>
-        <div id="highlights"></div>
-        <p id="empty-changes" class="muted" hidden></p>
-        <button id="all-changes" class="text-action" data-go="findings" hidden>View all findings</button>
-        <div class="row spread overview-title">
-          <h2>Control coverage</h2>
+          <h2>Assessment</h2>
           <button class="text-action" data-go="coverage">View evidence requirements</button>
         </div>
-        <div id="outcomes"></div>
         <div id="overview-coverage"></div>
+        <section id="changes" hidden>
+          <div class="row spread overview-title">
+            <h2 id="headline"></h2>
+            <button class="text-action" data-go="compare">Compare records</button>
+          </div>
+          <div id="change-list"></div>
+          <p id="empty-changes" class="muted" hidden>No recorded changes.</p>
+        </section>
         <details id="gate-wrap"><summary id="gate-status">CI gate</summary><div id="gate"></div></details>
         <details id="unverified-history" hidden><summary>Open history without current evidence</summary><div></div></details>
       </section>
@@ -1178,7 +1199,7 @@
       https_certificate_rejected:'The presented certificate failed validation.'};
     const controls = {
       'A01-01': ['Route authorization', 'Route and role, configured permission, and CI-observed permission'],
-      'A02-02': ['HTTPS headers', 'HTTPS response headers for the designated host, including its HSTS max-age when present'],
+      'A02-02': ['HTTPS headers (HSTS)', 'HTTPS response headers for the designated host, including its HSTS max-age when present'],
       'A04-04': ['TLS transport', 'Configured minimum TLS version and a completed certificate validation result'],
       'A05-01': ['Query parameter binding', 'SQLx call site, parameter binding result, and CI assertion result'],
       'A07-07': ['Session cookies', 'Redacted Secure, HttpOnly and SameSite attributes, captured lifetime, and configured lifetime'],
@@ -1186,7 +1207,7 @@
     };
     const urlControls = {
       'A04-URL': ['HTTPS certificate', 'An HTTPS connection with certificate and hostname validation'],
-      'A07-URL': ['Response cookie flags', 'Fresh HTTPS response cookie flags for the designated endpoint'],
+      'A07-URL': ['Cookie Secure flag', 'Fresh HTTPS response cookie flags for the designated endpoint'],
     };
     const verdicts = ['fail','insufficient_evidence','pass'];
     const changes = ['new','persistent','verified_fixed','not_comparable','unchanged'];
@@ -1337,32 +1358,41 @@
     byId('newer').onclick = () => openReport('');
     for (const node of document.querySelectorAll('[data-go]')) node.onclick = () => go(node.dataset.go);
     function overview(data) {
-      const changed = ui.items.filter(i => i.missing || i.check.verdict !== 'pass' ||
-        (i.change && i.change.status !== 'unchanged'));
-      const rank = i => i.missing ? 1 : ['fail','insufficient_evidence','pass'].indexOf(i.check.verdict);
-      changed.sort((a,b) => rank(a)-rank(b));
-      byId('headline').textContent = data.diff ? 'Changes since ' +
-        (data.baseline.environment === 'url' ? 'capture ' : 'build ') + recordBuild(data.baseline) : 'Needs attention';
-      const empty = byId('empty-changes');
-      empty.textContent = ui.items.length ? 'No open issues in the evaluated checks.' : 'No checks were evaluated.';
-      empty.hidden = changed.length > 0;
-      const highlights = byId('highlights');
-      highlights.hidden = changed.length === 0;
-      byId('all-changes').hidden = changed.length <= 5;
-      const rows = changed.slice(0,5).map(({id,check,change,missing}) => {
-        const state = change?.trend === 'regression' ? 'regressed' :
-          (change && change.status !== 'unchanged' ? change.status : check.verdict);
+      const current = ui.items.filter(item => !item.missing);
+      const summary = ({id,check}) => ({
+        title:controlTitle(check),
+        subtitle:[check.rule_id, check.resource?.startsWith('endpoint-') ? '' : check.resource].filter(Boolean).join(' \u00b7 '),
+        onOpen:() => openFinding(id),
+      });
+      const attention = current.filter(item => item.check.verdict !== 'pass');
+      attention.sort((a,b) => verdicts.indexOf(a.check.verdict) - verdicts.indexOf(b.check.verdict));
+      byId('no-checks').hidden = current.length > 0;
+      byId('attention').hidden = !attention.length;
+      byId('all-findings').hidden = attention.length <= 5;
+      window.renderChanges(byId('highlights'), attention.slice(0,5).map(item => ({
+        ...summary(item),
+        state:item.check.verdict, label:label(item.check.verdict), note:label(item.check.reason),
+      })));
+
+      byId('changes').hidden = !data.diff;
+      if (data.diff) byId('headline').textContent = 'Changes since ' +
+        (data.baseline.environment === 'url' ? 'capture ' : 'build ') + recordBuild(data.baseline);
+      const changed = ui.items.filter(({change}) => change && (change.trend || change.status !== 'unchanged' ||
+        (change.delta && change.delta.before !== change.delta.after)));
+      byId('empty-changes').hidden = changed.length > 0;
+      byId('change-list').hidden = !changed.length;
+      const rows = changed.map(item => {
+        const {check,change,missing} = item;
+        const state = change.trend === 'regression' ? 'regressed' : change.status;
         const row = {
-          title:controlDefinition(check.rule_id)?.[0] || check.rule_id,
-          subtitle:check.rule_id + (check.resource.startsWith('endpoint-') ? '' : ' · '+check.resource),
+          ...summary(item),
           state,
           label:label(state),
           note:missing ? 'No matching record in this run.' :
             state === 'not_comparable' && change.reason !== 'candidate_insufficient_evidence'
               ? label(change.reason) : label(check.reason),
-          onOpen:() => openFinding(id),
         };
-        const delta = change?.delta;
+        const delta = change.delta;
         if (state !== 'not_comparable' && delta && delta.before !== delta.after) {
           const value = n => delta.unit === 'seconds' && n === 31536000 ? '1 year' :
             Number(n).toLocaleString()+' '+delta.unit;
@@ -1371,11 +1401,12 @@
         }
         return row;
       });
-      window.renderChanges(highlights, rows);
+      window.renderChanges(byId('change-list'), rows);
       const outcomes = byId('outcomes');
       outcomes.replaceChildren();
-      const totals = data.result.coverage?.total || {};
-      for (const key of ['pass','fail','insufficient_evidence']) {
+      const totals = {};
+      for (const {check} of current) totals[check.verdict] = (totals[check.verdict] || 0) + 1;
+      for (const key of ['fail','pass','insufficient_evidence']) {
         const link = button((totals[key] || 0)+' '+label(key).toLowerCase(),()=>{
           reset(); byId('verdict').value = key; refresh(); go('findings');
         },{className:key});
@@ -1605,14 +1636,15 @@
       const coverageNode = byId('coverage');
       coverageNode.replaceChildren();
       if (result.source?.kind === 'https_url') {
-        const checks = array(result.checks);
-        const endpoint = result.source.endpoint;
-        const counts = (name, scope) => [name,...verdicts.map(verdict =>
-          checks.filter(check => scope(check) && check.verdict === verdict).length)];
+        const groups = array(ui.data.coverage?.rows);
+        const checks = new Map(array(result.checks).map(check => [check.id, check]));
+        const counts = source => {
+          const ids = new Set(groups.filter(row => row.source === source).flatMap(row => array(row.check_ids)));
+          return [evidenceSource(source, result), ...verdicts.map(verdict =>
+            [...ids].filter(id => checks.get(id)?.verdict === verdict).length)];
+        };
         coverageNode.append(table(['Evidence scope',...verdicts.map(label)], [
-          counts('HTTPS observation', check => check.resource === endpoint),
-          ...(result.source.origin != null
-            ? [counts('Application bundle', check => check.resource !== endpoint)] : []),
+          counts('url'), counts('application'),
         ]));
       }
       for (const [title, counts] of [['Category',coverage?.categories], ['Rule',coverage?.rules]]) {

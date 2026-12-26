@@ -144,6 +144,16 @@ async function checkCapturedViews(page, cli, visit, fixtureServer) {
   await waitForText(page, '#release', 'HTTPS assessment');
   assert.doesNotMatch(await page.locator('#release').innerText(), /Application evidence/i);
   assert.ok(urlCoverage.some(row => row.category === 'A01:2025' && row.verdict === 'insufficient_evidence'));
+  assert.equal(await page.locator('#overview-coverage td').getByText('HTTPS capture', {exact:true}).count(), 3);
+  await waitForText(page,'#overview-coverage','Application evidence required');
+  await waitForText(page,'#overview-coverage','HTTPS headers (HSTS)');
+  await waitForText(page,'#overview-coverage','Cookie Secure flag');
+  await visit('coverage');
+  const scope = page.locator('#coverage tbody tr');
+  const captureRow = scope.filter({hasText:'HTTPS capture'});
+  const counts = (await captureRow.locator('td').allTextContents()).slice(1).map(Number);
+  assert.equal(counts.reduce((sum, count) => sum + count, 0), 3);
+  await waitForText(page,'#coverage','Application evidence required');
   await visit('site');
   await waitForText(page,'#policy-results','HSTS');
   await visit('compare');
@@ -161,6 +171,36 @@ async function checkCapturedViews(page, cli, visit, fixtureServer) {
   await waitForText(page,'#timeline-list','Verified fixed');
   assert.equal(fixtureServer.requests(), 3);
 }
+
+async function checkOverview(page, result, visit) {
+  await page.evaluate(report => window.openAssessment(report), result);
+  await page.locator('#overview-coverage button').first().waitFor();
+  assert.equal(await page.locator('#changes').isVisible(), false);
+  for (const resource of ['accounts-https', 'api-https']) {
+    const link = page.locator('#overview-coverage button').filter({hasText:resource});
+    await link.focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await page.locator('#checks [aria-pressed=true]').getAttribute('data-check'), 'A02-02/' + resource);
+    await visit('overview');
+  }
+  const current = result.checks.filter(check => check.verdict === 'pass').slice(0, 4);
+  current.push(result.checks.find(check => check.verdict === 'fail'),
+    {...result.checks.find(check => check.category.startsWith('A09')),
+      verdict:'insufficient_evidence', reason:'stale_capture'});
+  const mixed = {...result, checks:current};
+  await page.evaluate(report => window.openAssessment(report), mixed);
+  await waitForText(page,'#outcomes','4 passed');
+  await waitForText(page,'#overview-coverage','Security logging and alerting failures');
+  assert.deepEqual(await page.locator('#outcomes button').allTextContents(), ['1 failed','4 passed','1 not assessed']);
+  assert.deepEqual(await page.locator('#highlights .chip').allTextContents(), ['Failed','Not assessed']);
+  for (const checks of [current.slice(0,4), []]) {
+    await page.evaluate(report => window.openAssessment(report), {...result, checks});
+    assert.ok(await page.locator('#attention').isHidden());
+    await page.waitForFunction(count => document.querySelectorAll('#overview-coverage tbody tr').length === count, checks.length);
+    if (!checks.length) assert.match(await page.locator('#overview').innerText(), /No checks were evaluated/);
+  }
+}
+
 
 async function test() {
   assert.ok(process.env.CHROMIUM_PATH, 'Set CHROMIUM_PATH to the Chromium executable.');
@@ -241,6 +281,12 @@ async function test() {
     assert.ok(await page.locator('#check-form').isHidden());
     const coverageTable = page.locator('#overview-coverage [data-slot=table]');
     await coverageTable.waitFor();
+    assert.equal(await page.locator('#overview-coverage tbody tr').count(), after.checks.length);
+    assert.deepEqual(await page.locator('#overview h2:visible').allTextContents(),
+      ['Needs attention', 'Assessment', 'Changes since build 41']);
+    assert.deepEqual(await coverageTable.locator('th').allTextContents(),
+      ['OWASP category', 'Check', 'Source', 'Verdict']);
+    await page.setViewportSize({width:1360,height:900});
     await page.locator('#highlights [data-slot=button]').first().waitFor();
     await checkSizes(page);
     const coverageButton = coverageTable.locator('[data-slot=button]').first();
@@ -328,6 +374,7 @@ async function test() {
     await page.locator('#report-history').selectOption(`run:${savedAfter}`);
     await page.locator('#save-report').waitFor({state:'hidden'});
     assert.deepEqual(await page.evaluate(() => window.currentAssessment()), after);
+    await checkOverview(page, after, visit);
     await checkCapturedViews(page, cli, visit, fixtureServer);
     assert.deepEqual(pageErrors, []);
     console.log('Workbench browser regression passed.');

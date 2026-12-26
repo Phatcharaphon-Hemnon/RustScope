@@ -4,7 +4,9 @@ import { Button } from "./components/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./components/table";
 
 type CoverageRow = {
-  key?: string;
+  key: string;
+  category: string;
+  resource?: string;
   title: string;
   source: string;
   verdict: string;
@@ -24,17 +26,19 @@ function CoverageTable({ rows }: { rows: CoverageRow[] }) {
     <Table aria-label="Control coverage">
       <TableHeader>
         <TableRow>
-          <TableHead scope="col">Control</TableHead>
+          <TableHead scope="col">OWASP category</TableHead>
+          <TableHead scope="col">Check</TableHead>
           <TableHead scope="col">Source</TableHead>
           <TableHead scope="col">Verdict</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
-        {rows.map((row, index) => (
-          <TableRow key={row.key ?? `${row.title}:${row.source}:${index}`}>
+        {rows.map((row) => (
+          <TableRow key={row.key}>
+            <TableCell>{row.category}</TableCell>
             <TableCell>
               <Button variant="link" size="sm" type="button" className="text-action" onClick={row.onOpen}>
-                {row.title}
+                <span>{row.title}{row.resource && <small>{row.resource}</small>}</span>
               </Button>
             </TableCell>
             <TableCell>{row.source}</TableCell>

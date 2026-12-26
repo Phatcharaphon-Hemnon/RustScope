@@ -36,7 +36,11 @@ const comparisonReasons = {
   fresh_evidence_required:'A newer observation is required.',
   control_not_declared_in_report:'This report does not declare the control.',
 };
-const evidenceSource = source => source === 'url' ? 'HTTPS capture' : 'Application evidence';
+function evidenceSource(source, result) {
+  if (source === 'url') return 'HTTPS capture';
+  return result?.source?.kind === 'https_url' && result.source.origin == null
+    ? 'Application evidence required' : 'Application evidence';
+}
 const textAction = (title, callback) => button(title, callback, {className:'text-action'});
 const controlTitle = check => controlDefinition(check.rule_id)?.[0] || check.rule_id;
 const displayReason = reason => comparisonReasons[reason] || label(reason);
@@ -60,17 +64,11 @@ function renderScope(data) {
     const code = row.category.split(':')[0];
     return categoryNames[code] ? `${code} · ${categoryNames[code]}` : code;
   };
-  const overviewRows = rows.flatMap(row => {
-    const entries = controls(row);
-    const source = evidenceSource(row.source);
-    if (!entries.length)
-      return [{key:`${row.category}/${row.source}`, title:categoryName(row), source,
-        verdict:label(row.verdict), onOpen:() => go('coverage')}];
-    return entries.map(check => ({
-      key:check.id, title:`${row.category.split(':')[0]} · ${controlTitle(check)}`,
-      source, verdict:label(check.verdict), onOpen:() => openFinding(check.id),
-    }));
-  });
+  const overviewRows = rows.flatMap(row => controls(row).map(check => ({
+    key:check.id, category:categoryName(row), title:controlTitle(check),
+    resource:row.source === 'url' ? undefined : check.resource,
+    source:evidenceSource(row.source, data.result), verdict:label(check.verdict), onOpen:() => openFinding(check.id),
+  })));
   window.renderCoverageTable(overview, overviewRows);
   if (!rows.length) {
     summary.replaceChildren(el('p', 'No assessment coverage is available.', {className:'muted'}));
@@ -92,7 +90,7 @@ function renderScope(data) {
         }));
         evidence.append(disclosure(missing.length ? 'Evidence to collect' : 'Verification step', step));
       }
-      return [categoryName(row), evidenceSource(row.source), chip(row.verdict), evidence];
+      return [categoryName(row), evidenceSource(row.source, data.result), chip(row.verdict), evidence];
     })));
 }
 
