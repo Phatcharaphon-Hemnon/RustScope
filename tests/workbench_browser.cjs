@@ -172,6 +172,34 @@ async function checkCapturedViews(page, cli, visit, fixtureServer) {
   assert.equal(fixtureServer.requests(), 3);
 }
 
+async function checkOverviewLayout(page) {
+  for (const width of [320, 375, 390, 768, 1380]) {
+    await page.setViewportSize({width, height:900});
+    await noHorizontalOverflow(page);
+    const issues = await page.locator('#overview-coverage').evaluate(async table => {
+      await document.fonts.ready;
+      const errors = [];
+      for (const badge of table.querySelectorAll('td .chip')) {
+        const range = document.createRange();
+        range.selectNodeContents(badge);
+        const lines = range.getClientRects();
+        const cell = badge.closest('td').getBoundingClientRect();
+        const bounds = range.getBoundingClientRect();
+        if (lines.length !== 1 || bounds.left < Math.max(0, cell.left) - 0.5 ||
+            bounds.right > Math.min(innerWidth, cell.right) + 0.5 ||
+            bounds.top < cell.top - 0.5 || bounds.bottom > cell.bottom + 0.5)
+          errors.push([badge.textContent, lines.length, bounds.toJSON()]);
+      }
+      return errors;
+    });
+    assert.deepEqual(issues, [], 'Verdict bounds at ' + width);
+    await page.locator('#overview-coverage button').first().focus();
+    await page.keyboard.press('Tab');
+    assert.ok(await page.locator('#overview-coverage button').nth(1).evaluate(node =>
+      node.matches(':focus-visible') && getComputedStyle(node).outlineStyle !== 'none'));
+  }
+}
+
 async function checkOverview(page, result, visit) {
   await page.evaluate(report => window.openAssessment(report), result);
   await page.locator('#overview-coverage button').first().waitFor();
@@ -193,6 +221,7 @@ async function checkOverview(page, result, visit) {
   await waitForText(page,'#overview-coverage','Security logging and alerting failures');
   assert.deepEqual(await page.locator('#outcomes button').allTextContents(), ['1 failed','4 passed','1 not assessed']);
   assert.deepEqual(await page.locator('#highlights .chip').allTextContents(), ['Failed','Not assessed']);
+  await checkOverviewLayout(page);
   for (const checks of [current.slice(0,4), []]) {
     await page.evaluate(report => window.openAssessment(report), {...result, checks});
     assert.ok(await page.locator('#attention').isHidden());
@@ -282,6 +311,7 @@ async function test() {
     const coverageTable = page.locator('#overview-coverage [data-slot=table]');
     await coverageTable.waitFor();
     assert.equal(await page.locator('#overview-coverage tbody tr').count(), after.checks.length);
+    await checkOverviewLayout(page);
     assert.deepEqual(await page.locator('#overview h2:visible').allTextContents(),
       ['Needs attention', 'Assessment', 'Changes since build 41']);
     assert.deepEqual(await coverageTable.locator('th').allTextContents(),

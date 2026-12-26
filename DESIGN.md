@@ -127,6 +127,8 @@ Set the control’s **minimum** height and count borders and padding inside it. 
 
 At 1060 px the report rail narrows. At 820 px and below the section button opens an in-flow vertical list and evidence panels stack. Selecting a section closes the list, and Escape returns focus to the button. At 490 px and below the header wraps. Projects uses its own responsive layout.
 
+The assessment table uses column percentages only above 820 px. At 820 px and below, each row reserves the intrinsic width of its single-line verdict. The OWASP category wraps beside it. The check and source span the full width below. Keep column headings available to assistive technology and the focus outline inside each check button.
+
 Content widths, breakpoints, viewport calculations, grid tracks and scroll limits are layout dimensions. Keep those explicit where needed. One-pixel borders and visually hidden elements, focus outlines, and small icon strokes are structural details. Use shared spacing and sizing tokens for ordinary rhythm.
 
 ## Elevation & Depth
