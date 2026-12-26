@@ -99,6 +99,15 @@ function renderScope(data) {
     source:evidenceSource(row.source, data.result), verdict:label(check.verdict), onOpen:() => openFinding(check.id),
   })));
   window.renderCoverageTable(overview, overviewRows);
+  const included = new Set(rows.filter(row => array(row.check_ids).length).map(row => row.category.split(':')[0]));
+  const outside = Object.keys(categoryNames).filter(code => !included.has(code));
+  const notice = byId('outside-report');
+  notice.replaceChildren();
+  notice.hidden = !included.size || !outside.length;
+  if (!notice.hidden) {
+    const names = outside.map(code => categoryName({category:code}));
+    notice.append(textAction('Outside this report · ' + names.join(', '), () => go('coverage')));
+  }
   if (!rows.length) {
     summary.replaceChildren(el('p', 'No assessment coverage is available.', {className:'muted'}));
     return;

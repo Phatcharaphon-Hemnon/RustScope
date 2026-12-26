@@ -128,7 +128,7 @@ async function checkDetailVariants(page) {
     };
     const audit = ui.items.find(item => item.check.rule_id === 'A09-01');
     const stale = render({...audit, change:{status:'not_comparable', reason:'candidate_insufficient_evidence'},
-      check:{...audit.check, verdict:'insufficient_evidence', reason:'stale_capture', observed:null}});
+      check:{...audit.check, verdict:'insufficient_evidence', reason:'stale_capture', expected:{policy:'audit required'}, observed:null}});
     const missing = render({...audit, missing:true, change:{status:'not_comparable', reason:'candidate_control_missing'}});
     const account = ui.items.find(item => item.id === 'A02-02/accounts-https');
     const legacy = render({...account, change:{status:'new', reason:'no_baseline_failure'},
@@ -137,6 +137,7 @@ async function checkDetailVariants(page) {
     detail(ui.items.find(item => item.id === ui.selected));
     return {stale, missing, legacy, passed};
   });
+  assert.match(views.stale, /Expected[\s\S]*Observed[\s\S]*audit required[\s\S]*Not recorded in this report/);
   assert.match(views.stale, /The audit evidence belongs to another build or revision\. Collect a fresh sign-in audit for build 42\./);
   assert.match(views.missing, /No record in the candidate build/);
   assert.doesNotMatch(views.missing, /How to fix|Verified fixed/);
@@ -287,6 +288,13 @@ async function checkOverview(page, result, visit) {
     await page.evaluate(report => window.openAssessment(report), {...result, checks});
     assert.ok(await page.locator('#attention').isHidden());
     await page.waitForFunction(count => document.querySelectorAll('#overview-coverage tbody tr').length === count, checks.length);
+    if (checks.length) {
+      await waitForText(page,'#outside-report','Security logging and alerting failures');
+      assert.doesNotMatch(await page.locator('#overview-coverage').innerText(), /A09/);
+      await page.locator('#outside-report button').click();
+      assert.ok(await page.locator('#scope-rows').isVisible());
+      await visit('overview');
+    }
     if (!checks.length) assert.match(await page.locator('#overview').innerText(), /No checks were evaluated/);
   }
 }
@@ -423,6 +431,16 @@ async function test() {
     await page.locator('#highlights button').first().click();
     assert.ok(await page.locator('#detail').isVisible());
     await checkDetailVariants(page);
+    await page.locator('#search').fill('A02-02/accounts-https');
+    await page.locator('#checks button').first().click();
+    await page.getByRole('button',{name:'Open record comparison'}).click();
+    assert.ok(await page.locator('#left-record').isVisible());
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'left-record');
+    assert.deepEqual(await page.evaluate(() => ['left-record','right-record'].map(field => {
+      const record = ui.records[byId(field).value];
+      return [record.kind, record.check.id];
+    })), [['Baseline','A02-02/accounts-https'],['Candidate','A02-02/accounts-https']]);
+    await visit('findings');
     await page.locator('#search').fill(checkId);
     await page.locator('#checks button').first().click();
     await page.getByText('Record a decision',{exact:true}).click();

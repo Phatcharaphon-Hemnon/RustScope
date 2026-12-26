@@ -1092,6 +1092,7 @@
           <button class="text-action" data-go="coverage">View evidence requirements</button>
         </div>
         <div id="overview-coverage"></div>
+        <div id="outside-report"></div>
         <section id="changes" hidden>
           <div class="row spread overview-title">
             <h2 id="headline"></h2>
@@ -1843,7 +1844,7 @@
         current.append(el('h3','What happened'), el('p', findingExplanation(check, result)),
           el('h3','Why it matters'), el('p', failureImpact[check.rule_id] || notRecorded));
       }
-      if (check.verdict !== 'insufficient_evidence' || check.observed) {
+      if (check.verdict !== 'insufficient_evidence' || Object.keys(obj(check.expected)).length || Object.keys(obj(check.observed)).length) {
         current.append(table(['Expected','Observed'], [[recordedValues(check.expected), recordedValues(check.observed)]]));
       }
       if (!missing && check.verdict === 'fail') {
@@ -1948,6 +1949,7 @@
       compare();
       if (focus) {
         ui.compareManually = true;
+        go('compare', false);
         byId('left-record').focus();
       }
     }
