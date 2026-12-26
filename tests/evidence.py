@@ -177,7 +177,7 @@ def test_control_decisions(folder):
     source = json.loads((ROOT / "examples/release-42.json").read_text())
     gap = "insufficient_evidence"
 
-    def check(rule, verdict="pass", *, policy=None, stale=False, **fields):
+    def check(rule, verdict="pass", *, policy=None, stale=None, **fields):
         control = next(c for c in source["controls"] if c["rule_id"] == rule)
         resource = control["resource"]
         observation = next(o for o in source["observations"]
@@ -186,7 +186,7 @@ def test_control_decisions(folder):
         data = {**observation["data"], **fields}
         capture = {**observation, "data": data}
         if stale:
-            capture["build_id"] = "41"
+            capture.update(stale)
         bundle = {**source, "controls": [{**control, "expected": expected}], "observations": [capture]}
         fixture.write_text(json.dumps(bundle))
         result = run("check", "--bundle", fixture, "--format", "json")
@@ -217,7 +217,8 @@ def test_control_decisions(folder):
     missing = check("A09-01", "fail", audit={**audit, "events": []})
     assert missing["observed"] == {"matching_event": False}
     check("A09-01", gap, audit={**audit, "events": [], "complete": False})
-    check("A09-01", gap, stale=True)
+    check("A09-01", gap, stale={"build_id": "41"})
+    check("A09-01", gap, stale={"revision": "checkout-41"})
 
 
 def main(folder):
