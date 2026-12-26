@@ -63,7 +63,7 @@ const notRecorded = 'Not recorded in this report.';
 function findingExplanation(check, result) {
   if (!check.reason) return notRecorded;
   if (check.reason === 'stale_capture' && check.rule_id === 'A09-01' && result.build_id) {
-    return `The audit evidence belongs to another build. Collect a fresh sign-in audit for build ${result.build_id}.`;
+    return `The audit evidence belongs to another build or revision. Collect a fresh sign-in audit for build ${result.build_id}.`;
   }
   if (check.reason === 'policy_violation') return `${controlTitle(check)} did not meet the recorded policy.`;
   return displayReason(check.reason);

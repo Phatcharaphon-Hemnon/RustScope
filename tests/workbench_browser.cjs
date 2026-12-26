@@ -136,7 +136,7 @@ async function checkDetailVariants(page) {
     detail(ui.items.find(item => item.id === ui.selected));
     return {stale, missing, legacy, passed};
   });
-  assert.match(views.stale, /The audit evidence belongs to another build\. Collect a fresh sign-in audit for build 42\./);
+  assert.match(views.stale, /The audit evidence belongs to another build or revision\. Collect a fresh sign-in audit for build 42\./);
   assert.match(views.missing, /No record in the candidate build/);
   assert.doesNotMatch(views.missing, /How to fix|Verified fixed/);
   assert.match(views.legacy, /New failure/);
