@@ -355,6 +355,13 @@ async function test() {
     assert.equal(await more.getAttribute('aria-expanded'),'false');
     assert.deepEqual(await page.locator('#more-sections [data-page]').evaluateAll(
       nodes => nodes.map(node => node.dataset.page)), secondary);
+    await page.locator('#sections [data-page=overview]').focus();
+    for (const route of ['findings','fixes','compare','more-toggle',...secondary,'hardcore']) {
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.dataset.page || document.activeElement.id), route);
+      if (route === 'more-toggle') await page.keyboard.press('Enter');
+    }
+    await more.click();
     const visit = async name => {
       const tab = page.locator('#sections [data-page="' + name + '"]');
       const toggle = page.locator('#section-toggle');
@@ -436,6 +443,11 @@ async function test() {
 
     await page.setViewportSize({width:390,height:800});
     await page.locator('#section-toggle').click();
+    await more.click();
+    assert.equal(await more.getAttribute('aria-expanded'),'false');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Enter');
+    assert.equal(await more.getAttribute('aria-expanded'),'true');
     assert.ok(await page.locator('[data-page=reports][aria-pressed=true]').isVisible());
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('#section-toggle').getAttribute('aria-expanded'),'false');
