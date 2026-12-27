@@ -272,6 +272,73 @@ fn evaluate(rule: &str, data: &Value, expected: &Value) -> Option<(bool, Value)>
     }
 }
 
+// Only fixed schema labels enter verification guidance. Unsupported captures
+// with all fields present retain the rule's general collection instructions.
+fn capture_hint(rule: &str, data: &Value) -> Option<&'static str> {
+    let test = &data["test"];
+    let audit = &data["audit"];
+    Some(match rule {
+        "A01-01" if field(data, "route").is_err() => "Provide a nonempty route.",
+        "A01-01" if field(data, "role").is_err() => "Provide a nonempty role.",
+        "A01-01" if !data["configured_allowed"].is_boolean() => {
+            "Provide configured_allowed as a boolean."
+        }
+        "A01-01" if !data["ci_observed_allowed"].is_boolean() => {
+            "Provide ci_observed_allowed as a boolean."
+        }
+        "A02-02" if data["scheme"] != "https" => "Capture scheme as https.",
+        "A02-02" if !data["headers"].is_object() => "Provide headers as an object.",
+        "A04-04" if data["timed_out"] == true => return None,
+        "A04-04" if !data["min_tls"].is_string() => "Provide min_tls as a version string.",
+        "A04-04" if !data["certificate_valid"].is_boolean() => {
+            "Provide certificate_valid as a boolean."
+        }
+        "A05-01" if data["framework"] != "sqlx" => "Provide framework metadata for sqlx.",
+        "A05-01" if field(data, "call_site").is_err() => "Provide a nonempty call_site.",
+        "A05-01" if !data["parameterized"].is_boolean() => "Provide parameterized as a boolean.",
+        "A05-01" if !data["ci_assertion_passed"].is_boolean() => {
+            "Provide ci_assertion_passed as a boolean."
+        }
+        "A07-07" if !data["secure"].is_boolean() => "Provide secure as a boolean.",
+        "A07-07" if !data["http_only"].is_boolean() => "Provide http_only as a boolean.",
+        "A07-07" if !data["same_site"].is_string() => "Provide same_site as a string.",
+        "A07-07" if !data["max_age_seconds"].is_u64() => {
+            "Provide max_age_seconds as a nonnegative integer."
+        }
+        "A07-07" if !data["configured_max_age_seconds"].is_u64() => {
+            "Provide configured_max_age_seconds as a nonnegative integer."
+        }
+        "A09-01" if field(test, "correlation_id").is_err() => {
+            "Provide a nonempty test.correlation_id."
+        }
+        "A09-01" if !test["timestamp"].is_i64() => "Provide test.timestamp as an integer.",
+        "A09-01" if !audit["window_start"].is_i64() => "Provide audit.window_start as an integer.",
+        "A09-01" if !audit["window_end"].is_i64() => "Provide audit.window_end as an integer.",
+        "A09-01" if test["completed"] != true => "Repeat the test until test.completed is true.",
+        "A09-01" if audit["complete"] != true => {
+            "Collect the full window with audit.complete set to true."
+        }
+        "A09-01" if !audit["events"].is_array() => "Provide audit.events as an array.",
+        "A09-01"
+            if audit["events"]
+                .as_array()?
+                .iter()
+                .any(|e| field(e, "correlation_id").is_err()) =>
+        {
+            "Provide audit.events[].correlation_id for each event."
+        }
+        "A09-01"
+            if audit["events"]
+                .as_array()?
+                .iter()
+                .any(|e| field(e, "type").is_err()) =>
+        {
+            "Provide audit.events[].type for each event."
+        }
+        _ => return None,
+    })
+}
+
 fn latest_observation<'a>(current: &[&'a Value]) -> Option<&'a Value> {
     if let [observation] = current {
         return Some(observation);
@@ -304,6 +371,10 @@ pub fn check(bundle: &Value, hardcore: bool) -> Result<Value> {
         );
         field(obs, "revision")?;
         field(obs, "build_id")?;
+        ensure!(
+            obs.get("captured_at").is_none_or(Value::is_i64),
+            "Expected an integer captured_at when provided"
+        );
         by_control.entry(key).or_default().push(obs);
     }
     let mut total = counts();
@@ -418,6 +489,14 @@ pub fn check(bundle: &Value, hardcore: bool) -> Result<Value> {
                 })
             })
         };
+        let mut verify = rule.verify.to_owned();
+        if verdict == UNKNOWN
+            && let Some(obs) = observation
+            && let Some(hint) = capture_hint(rule_id, &obs["data"])
+        {
+            verify.push(' ');
+            verify.push_str(hint);
+        }
         checks.insert(id.clone(), json!({
             "id":id,"rule_id":rule_id,"rule_version":"1","category":category,"resource":resource,
             "verdict":verdict,"severity":control["severity"].as_str().unwrap_or(rule.severity),
@@ -428,7 +507,7 @@ pub fn check(bundle: &Value, hardcore: bool) -> Result<Value> {
             "location":location,
             "setting_revision":mapped.then_some(&bundle["revision"]),
             "artifact":control["artifact"].as_str().unwrap_or(rule.artifact),"job":control["job"].as_str(),
-            "fix":fix,"verify":rule.verify
+            "fix":fix,"verify":verify
         }));
     }
     consistency.sort_by_key(Value::to_string);
@@ -698,6 +777,14 @@ fn fresh_record(
             .as_array()
             .is_some_and(|refs| refs.iter().any(|r| r == reference))
     {
+        return false;
+    }
+    // Reports serialize absent times as null. Reject malformed times on
+    // either side before considering the untimed cross-build fallback.
+    if [previous, candidate].iter().any(|check| {
+        let time = &check["captured_at"];
+        !time.is_null() && !time.is_i64()
+    }) {
         return false;
     }
     match (
@@ -994,6 +1081,128 @@ mod tests {
             .iter()
             .find(|check| check["id"] == id)
             .unwrap()
+    }
+
+    fn authorization_bundle(build: &str, allowed: bool) -> Value {
+        json!({
+            "schema_version":1,"project":"Checkout","environment":"production",
+            "revision":"checkout-42","build_id":build,
+            "controls":[{"rule_id":"A01-01","resource":"orders-viewer",
+                "expected":{"route":"/orders","role":"viewer","allowed":true}}],
+            "observations":[{"rule_id":"A01-01","resource":"orders-viewer","ref":build,
+                "revision":"checkout-42","build_id":build,"complete":true,
+                "data":{"route":"/orders","role":"viewer","configured_allowed":allowed,
+                    "ci_observed_allowed":allowed}}]
+        })
+    }
+
+    #[test]
+    fn invalid_capture_time_cannot_become_untimed() {
+        let mut bundle = authorization_bundle("42", false);
+        for invalid in [
+            json!("200"),
+            Value::Null,
+            json!(true),
+            json!(0.5),
+            json!(u64::MAX),
+        ] {
+            bundle["observations"][0]["captured_at"] = invalid;
+            assert!(check(&bundle, false).is_err());
+            let mut repeated = bundle.clone();
+            let mut other = repeated["observations"][0].clone();
+            other["ref"] = json!("other");
+            other["captured_at"] = json!(100);
+            repeated["observations"].as_array_mut().unwrap().push(other);
+            assert!(check(&repeated, false).is_err());
+        }
+    }
+
+    #[test]
+    fn imported_capture_times_guard_both_diff_and_history() {
+        let mut before = check(&authorization_bundle("42", false), false).unwrap();
+        let mut after = check(&authorization_bundle("43", true), false).unwrap();
+        assert_eq!(
+            diff(&before, &after).unwrap()["counts"]["verified_fixed"],
+            1
+        );
+        before["checks"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("captured_at");
+        assert_eq!(
+            diff(&before, &after).unwrap()["counts"]["verified_fixed"],
+            1
+        );
+        after["checks"][0]["captured_at"] = json!(100);
+        before["checks"][0]["captured_at"] = json!("200");
+        assert_eq!(
+            diff(&before, &after).unwrap()["counts"]["not_comparable"],
+            1
+        );
+        let mut history = timeline::Timeline::default();
+        history.apply(&json!("1"), &before).unwrap();
+        let run = history.apply(&json!("2"), &after).unwrap();
+        assert_eq!(run["pending"].as_array().unwrap().len(), 1);
+        before["checks"][0]["captured_at"] = json!(200);
+        assert_eq!(
+            diff(&before, &after).unwrap()["counts"]["not_comparable"],
+            1
+        );
+        after["checks"][0]["captured_at"] = json!(201);
+        assert_eq!(
+            diff(&before, &after).unwrap()["counts"]["verified_fixed"],
+            1
+        );
+        before["checks"][0]["captured_at"] = Value::Null;
+        after["checks"][0]["captured_at"] = json!("201");
+        assert_eq!(
+            diff(&before, &after).unwrap()["counts"]["not_comparable"],
+            1
+        );
+    }
+
+    #[test]
+    fn incomplete_capture_names_only_schema_fields() {
+        for key in ["configured_allowed", "ci_observed_allowed"] {
+            let mut bundle = authorization_bundle("42", false);
+            let data = &mut bundle["observations"][0]["data"];
+            data.as_object_mut().unwrap().remove(key);
+            data["private"] = json!("secret");
+            let result = check(&bundle, false).unwrap();
+            let verify = result["checks"][0]["verify"].as_str().unwrap();
+            assert!(verify.contains(key));
+            assert!(!verify.contains("secret") && !verify.contains("private"));
+        }
+        for (rule_id, data, key) in [
+            (
+                "A02-02",
+                json!({"scheme":"https","headers":false}),
+                "headers",
+            ),
+            (
+                "A04-04",
+                json!({"min_tls":"1.3","certificate_valid":"secret"}),
+                "certificate_valid",
+            ),
+            (
+                "A05-01",
+                json!({"framework":"sqlx","call_site":"a","parameterized":true}),
+                "ci_assertion_passed",
+            ),
+            (
+                "A07-07",
+                json!({"secure":true,"http_only":true,"same_site":"Lax","max_age_seconds":42}),
+                "configured_max_age_seconds",
+            ),
+            (
+                "A09-01",
+                json!({"test":{"completed":true,"correlation_id":"secret","timestamp":1},"audit":{"complete":true,"window_start":0,"window_end":"secret"}}),
+                "audit.window_end",
+            ),
+        ] {
+            let hint = capture_hint(rule_id, &data).unwrap();
+            assert!(hint.contains(key) && !hint.contains("secret"));
+        }
     }
 
     #[test]
