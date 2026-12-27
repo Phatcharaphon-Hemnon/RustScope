@@ -7,7 +7,7 @@ use axum::{
     routing::{get, post},
 };
 use serde_json::{Value, json};
-use sqlx::{SqlitePool, sqlite::SqlitePoolOptions};
+use sqlx::{Arguments, Execute, Sqlite, SqlitePool, sqlite::SqlitePoolOptions};
 use std::{
     io::{self, Write},
     sync::{Arc, Mutex},
@@ -73,11 +73,32 @@ fn viewer_request(headers: &HeaderMap) -> bool {
         .is_some_and(|value| value == VIEWER)
 }
 
-async fn order_label(db: &SqlitePool, id: &str) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT label FROM orders WHERE id = ?")
-        .bind(id)
+struct Lookup {
+    label: Option<String>,
+    parameterized: bool,
+}
+
+async fn order_label(db: &SqlitePool, id: &str) -> Result<Lookup> {
+    let query = sqlx::query("SELECT label FROM orders WHERE id = ?").bind(id);
+    execute_lookup(db, query).await
+}
+
+async fn execute_lookup<'q>(
+    db: &SqlitePool,
+    mut query: impl Execute<'q, Sqlite>,
+) -> Result<Lookup> {
+    // Only this exact demo statement is reviewed. Execute the inspected SQL and arguments together.
+    let sql = query.sql();
+    let arguments = query.take_arguments().map_err(sqlx::Error::Encode)?;
+    let parameterized = sql == "SELECT label FROM orders WHERE id = ?"
+        && arguments.as_ref().is_some_and(|args| args.len() == 1);
+    let label = sqlx::query_scalar_with(sql, arguments.unwrap_or_default())
         .fetch_optional(db)
-        .await
+        .await?;
+    Ok(Lookup {
+        label,
+        parameterized,
+    })
 }
 
 async fn orders(State(app): State<App>, headers: HeaderMap) -> impl IntoResponse {
@@ -85,8 +106,10 @@ async fn orders(State(app): State<App>, headers: HeaderMap) -> impl IntoResponse
         return (StatusCode::FORBIDDEN, String::new());
     }
     match order_label(&app.orders, ORDER).await {
-        Ok(Some(label)) => (StatusCode::OK, label),
-        Ok(None) => (StatusCode::NOT_FOUND, String::new()),
+        Ok(Lookup {
+            label: Some(label), ..
+        }) => (StatusCode::OK, label),
+        Ok(_) => (StatusCode::NOT_FOUND, String::new()),
         Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, String::new()),
     }
 }
@@ -154,11 +177,12 @@ async fn collect(app: &App, addr: &str) -> Result<Value> {
         }))
     };
     let lookup = async {
-        let bound = order_label(&app.orders, ORDER).await?.as_deref() == Some("Packed");
-        let missing = order_label(&app.orders, "missing").await?.is_none();
+        let existing = order_label(&app.orders, ORDER).await?;
+        let missing = order_label(&app.orders, "missing").await?;
         Ok(json!({
             "framework": "sqlx", "call_site": "examples/demo-app/main.rs#order_label",
-            "parameterized": true, "ci_assertion_passed": bound && missing
+            "parameterized": existing.parameterized && missing.parameterized,
+            "ci_assertion_passed": existing.label.as_deref() == Some("Packed") && missing.label.is_none()
         }))
     };
 
@@ -223,14 +247,7 @@ async fn collect(app: &App, addr: &str) -> Result<Value> {
     }))
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
-    let (release, bundle) = match args.as_slice() {
-        [build, bundle] if build == "41" => (Release::Before, bundle),
-        [build, bundle] if build == "42" => (Release::After, bundle),
-        _ => bail!("Usage: demo-app 41|42 BUNDLE"),
-    };
+async fn demo_orders() -> Result<SqlitePool> {
     let db = SqlitePoolOptions::new()
         .max_connections(1)
         .idle_timeout(None)
@@ -245,9 +262,20 @@ async fn main() -> Result<()> {
         .bind("Packed")
         .execute(&db)
         .await?;
+    Ok(db)
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let (release, bundle) = match args.as_slice() {
+        [build, bundle] if build == "41" => (Release::Before, bundle),
+        [build, bundle] if build == "42" => (Release::After, bundle),
+        _ => bail!("Usage: demo-app 41|42 BUNDLE"),
+    };
     let app = App {
         release,
-        orders: db,
+        orders: demo_orders().await?,
         audit: Arc::default(),
     };
     let router = Router::new()
@@ -265,4 +293,42 @@ async fn main() -> Result<()> {
     io::stdout().flush()?;
     server.await??;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn lookup_binds_both_ids_and_returns_the_expected_labels() -> Result<()> {
+        let db = demo_orders().await?;
+        let existing = order_label(&db, ORDER).await?;
+        let missing = order_label(&db, "missing").await?;
+        assert!(existing.parameterized && missing.parameterized);
+        assert_eq!(existing.label.as_deref(), Some("Packed"));
+        assert_eq!(missing.label, None);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn placeholder_without_argument_is_unproven() -> Result<()> {
+        let db = demo_orders().await?;
+        let query = sqlx::query("SELECT label FROM orders WHERE id = ?");
+        let lookup = execute_lookup(&db, query).await?;
+        assert!(!lookup.parameterized);
+        assert_eq!(lookup.label, None);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn matching_result_with_unrelated_binding_is_unproven() -> Result<()> {
+        let db = demo_orders().await?;
+        let query =
+            sqlx::query("SELECT label FROM orders WHERE id = 'Maya''s order' AND ? IS NOT NULL")
+                .bind(ORDER);
+        let lookup = execute_lookup(&db, query).await?;
+        assert!(!lookup.parameterized);
+        assert_eq!(lookup.label.as_deref(), Some("Packed"));
+        Ok(())
+    }
 }
