@@ -1,6 +1,6 @@
 # Run checks and compare builds
 
-Start with a URL to see what a visitorâ€™s browser receives. Add test results from your application when you need to check what happened on the server.
+Start with a URL to see what a visitor’s browser receives. Add test results from your application when you need to check what happened on the server.
 
 ## Check one HTTPS response
 
@@ -16,7 +16,7 @@ RustScope makes one GET with a 15-second timeout. A timeout exits with code 2 be
 | Check | Pass condition | When evidence is missing |
 | --- | --- | --- |
 | A04 Certificate | Certificate validation succeeds | A rejected certificate fails A04 and prevents the response checks |
-| A02 Strict Transport Security (HSTS) | `max-age` is at least 31,536,000 seconds | A response without HSTS fails. No response leaves the check unassessed |
+| A02 Strict Transport Security (HSTS) | `max-age` is at least 31,536,000 seconds | Missing, malformed or conflicting HSTS fails on a validated response. No response leaves the check unassessed |
 | A07 Cookies | Every cookie set in this response has `Secure` | No cookies means **Not assessed** |
 
 The capture records the exact response status, a coarse media kind, and whether the server sent a redirect or an error. Only the returned headers inform media classification. If the HTTPS connection exposes a parseable leaf certificate, the capture includes its expiry as a Unix timestamp in seconds and the number of whole days remaining. The advisory appears below 30 days. Missing metadata reads as unknown. The negotiated certificate validation verdict is independent of the expiry advisory.
@@ -59,7 +59,7 @@ Use `history` to find exact run IDs when newer checks have arrived. The workbenc
 | `persistent` | Keep the issue open. The check still fails. |
 | `not_comparable` | Check the policy and collect matching evidence before deciding. |
 
-A fix needs a distinct evidence reference. If the earlier capture has a timestamp, the new one must be later. Untimed bundles need different build IDs and evidence references. A missing check or a stale capture canâ€™t verify a fix.
+A fix needs a distinct evidence reference. If the earlier capture has a timestamp, the new one must be later. Untimed bundles need different build IDs and evidence references. A missing check or a stale capture can’t verify a fix.
 
 ## Review and export
 
@@ -77,13 +77,13 @@ Use `report` to save a full result you can reopen. Use `export` for a selection 
 
 URL checks and browser checks save automatically. For an offline CLI check, add `--save` or save a result later with `rustscope save result.json`. Both interfaces read `workbench.sqlite` in the state directory. RustScope also writes JSON under `url-reports`. Set `RUSTSCOPE_STATE` to use a different directory.
 
-The workbench shows 50 history entries per page. It checks for updates every five seconds while the evidence view is visible and youâ€™re outside an editor. If an older version stored reviews in your browser, open the saved run at the original browser origin and select **Import browser reviews**. Only matching runs and check signatures can receive those decisions.
+The workbench shows 50 history entries per page. It checks for updates every five seconds while the evidence view is visible and you’re outside an editor. If an older version stored reviews in your browser, open the saved run at the original browser origin and select **Import browser reviews**. Only matching runs and check signatures can receive those decisions.
 
 For shared reports, see [Accounts and projects](PROJECTS.md). Use `rustscope history PROJECT` for project imports.
 
 ## Collect application evidence in CI
 
-The [two-build demo](../README.md#try-all-six-checks-locally) shows how to generate a bundle without writing JSON by hand. The [demo app](../examples/demo-app/main.rs) tests a roleâ€™s access, runs a parameterized SQLite query, and records a sign-in event. The [runner](../examples/demo-app/run.py) adds one local HTTPS response per build. Its temporary certificate authority applies only to the loopback fixtures.
+The [two-build demo](../README.md#try-all-six-checks-locally) shows how to generate a bundle without writing JSON by hand. The [demo app](../examples/demo-app/main.rs) tests a role’s access, runs a parameterized SQLite query, and records a sign-in event. The binding check covers the executed order lookup in this fixture. Other queries need their own evidence. The [runner](../examples/demo-app/run.py) adds one local HTTPS response per build. Its temporary certificate authority applies only to the loopback fixtures.
 
 For your own deployment, have the test job export sanitized observations. Pair them with a URL from **the same build**. RustScope relies on the build identity your job supplies.
 
@@ -98,7 +98,7 @@ A complete observation can establish a failure. For example, an empty audit wind
 | Check and source | Pass | Fail | Not assessed |
 | --- | --- | --- | --- |
 | A01-01 bundle | Configuration and CI both match the route and role policy, including an expected denial | Either decision contradicts policy | URL alone, different route or missing assertion |
-| A02-02 HTTPS response | HSTS max-age reaches 31,536,000 seconds by default | 31,535,999 seconds or a missing header on a validated response | No validated response |
+| A02-02 HTTPS response | HSTS max-age reaches 31,536,000 seconds by default | A shorter lifetime or missing, malformed or conflicting HSTS on a validated response | No validated response |
 | A04-URL HTTPS certificate | Certificate validates for this endpoint | Certificate rejected | A timeout alone cannot establish rejection |
 | A04-04 bundle | Valid certificate and TLS minimum meets policy | TLS minimum below policy or invalid certificate | Timed-out capture |
 | A05-01 bundle | SQLx call site uses bound parameters and CI confirms binding | Explicitly unbound query or failed assertion | Missing call site |
@@ -109,6 +109,10 @@ A complete observation can establish a failure. For example, an empty audit wind
 1. Set the project, environment, revision, and build ID. Declare every expected control, even when its capture failed.
 2. Match each observation to a control by `rule_id` and `resource`. Use stable resource aliases, a unique `ref`, the revision and build ID, and a `complete` flag.
 3. For repeated captures, include integer `captured_at` timestamps with a single latest observation. An optional `setting` from the same revision can identify a shared fix.
+
+Omit `captured_at` for a single untimed observation. When present, it must be a signed 64-bit JSON integer. A null, string or fractional value rejects the bundle. A tie for latest or an untimed repeat leaves the control unassessed.
+
+For incomplete evidence, follow the collection instructions in the finding. They can name missing fields from the rule schema. Collect those fields for the same resource and build, then rerun the check. An empty list of missing fields can still mean the capture is stale or incomplete.
 
 If jobs produce separate observation arrays, put the control list and build identity in a manifest and combine the files.
 
