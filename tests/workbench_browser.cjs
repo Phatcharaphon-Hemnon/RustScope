@@ -542,6 +542,17 @@ async function test() {
     await page.locator('#save-report').waitFor({state:'hidden'});
     assert.deepEqual(await page.evaluate(() => window.currentAssessment()), after);
     await checkOverview(page, after, visit);
+    const incomplete = JSON.parse(await fs.readFile(fixture(42),'utf8'));
+    const query = incomplete.observations.find(row => row.rule_id === 'A05-01');
+    delete query.data.ci_assertion_passed;
+    const bundle = path.join(state,'missing-assertion.json');
+    await fs.writeFile(bundle, JSON.stringify(incomplete));
+    const report = await cli('check','--bundle',bundle);
+    await page.evaluate(result => window.openAssessment(result), report);
+    await page.locator('#overview-coverage button').filter({hasText:'order-lookup'}).click();
+    const explanation = await page.locator('#detail .slate').first().innerText();
+    assert.match(explanation, /Provide ci_assertion_passed as a boolean/);
+    assert.doesNotMatch(explanation, /does not identify/);
     await checkCapturedViews(page, cli, visit, fixtureServer);
     assert.deepEqual(pageErrors, []);
     console.log('Workbench browser regression passed.');

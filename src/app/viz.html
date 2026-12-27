@@ -1841,9 +1841,6 @@
       } else if (check.verdict === 'insufficient_evidence') {
         current.append(el('h3','Missing evidence'), el('p', findingExplanation(check, result)),
           el('h3','How to collect it'), el('p', check.verify || notRecorded));
-        if (check.reason === 'incomplete_or_unsupported_capture') {
-          current.append(el('p','The evaluated result does not identify the missing or unsupported field.'));
-        }
         const required = controlDefinition(check.rule_id)?.[1];
         if (required) current.append(el('p', required));
       } else if (check.verdict === 'pass') {
