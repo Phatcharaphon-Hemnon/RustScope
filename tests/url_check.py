@@ -84,6 +84,23 @@ def test_policy_facts(server, command, env, rejected):
         report, _ = capture(command, env)
         item = decision(report, "A02-02", verdict, reason)
         assert item["observed"]["max_age_seconds"] == age
+    assert rejected["source"]["policies"]["hsts"]["state"] == "unavailable"
+    for suffix, state in (
+        ("bad directive", "malformed"),
+        ("includeSubDomains; INCLUDESUBDOMAINS", "conflicting"),
+        ('ext="x" "y"', "malformed"),
+        (r'includeSubDomains; ext="policy_secret \"; max-age=0, more"; preload', "observed"),
+    ):
+        server.response = (200, [("Strict-Transport-Security", f"max-age=31536000; {suffix}")])
+        report, output = capture(command, env)
+        policy = report["source"]["policies"]["hsts"]
+        assert policy["state"] == state and b"policy_secret" not in output
+        if state == "observed":
+            decision(report, "A02-02", "pass", "policy_satisfied")
+            assert policy["facts"] == {"max_age_seconds": 31536000, "include_subdomains": True, "preload": True}
+        else:
+            item = decision(report, "A02-02", "fail", "policy_violation")
+            assert item["observed"]["malformed_header"] and "duplicates" in item["fix"]
     assert rejected["source"]["policies"]["cookies"]["state"] == "unavailable"
     server.response = (200, [
         ("Content-Security-Policy-Report-Only", "default-src 'self'; report-uri /policy_secret"),
@@ -121,8 +138,10 @@ def test_policy_facts(server, command, env, rejected):
     server.response = (200, [])
     report, output = capture(command, env)
     assert report["source"]["policies"]["cookies"]["state"] == "absent"
+    assert report["source"]["policies"]["hsts"]["state"] == "absent"
     assert next(c for c in report["checks"] if c["rule_id"] == "A07-URL")["verdict"] == "insufficient_evidence"
-    decision(report, "A02-02", "fail", "policy_violation")
+    item = decision(report, "A02-02", "fail", "policy_violation")
+    assert item["observed"]["header_present"] is False
     decision(report, "A07-URL", gap, "no_set_cookie_in_response")
     return text + output
 

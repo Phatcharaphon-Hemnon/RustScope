@@ -2,6 +2,7 @@ mod app;
 mod auth;
 pub mod domain;
 mod evidence;
+mod header_policy;
 mod legacy_evidence;
 mod llm;
 pub mod model;

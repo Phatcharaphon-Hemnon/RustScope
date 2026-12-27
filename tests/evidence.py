@@ -206,6 +206,16 @@ def test_control_decisions(folder):
     check("A01-01", "fail", ci_observed_allowed=False)
     check("A01-01", gap, ci_observed_allowed=None)
     check("A01-01", gap, route="/other")
+    for suffix in ("bad directive", "includeSubDomains; includeSubDomains", "preload=value",
+                   "max-age=0", "extension=bad value", 'ext="x" "y"', 'ext="unclosed',
+                   'ext="trailing\\"', 'ext="line\nbreak"'):
+        headers = {"strict-transport-security": f"max-age=31536000; {suffix}"}
+        assert check("A02-02", "fail", headers=headers)["observed"] == {"malformed_header": True}
+    for age, verdict in ((31535999, "fail"), (31536000, "pass")):
+        headers = {"Strict-Transport-Security": [f'Max-Age="{age}"; includeSubDomains; ext=token']}
+        assert check("A02-02", verdict, headers=headers)["observed"] == {"max_age_seconds": age}
+    assert check("A02-02", "fail", headers={})["observed"] == {"header_present": False}
+    check("A02-02", gap, headers=None)
     check("A04-04", "fail", min_tls="1.1")
     check("A04-04", gap, timed_out=True)
     check("A05-01", "fail", parameterized=False)

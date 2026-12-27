@@ -1,4 +1,5 @@
-use reqwest::header::{HeaderMap, HeaderName, SET_COOKIE};
+use crate::header_policy::{Error, directive, parse_hsts, seconds, token, unquote};
+use reqwest::header::{HeaderMap, SET_COOKIE};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -26,10 +27,6 @@ fn observed(facts: Value) -> Value {
     entry("observed", "response_field_observed", facts)
 }
 
-fn token(value: &str) -> bool {
-    HeaderName::from_bytes(value.as_bytes()).is_ok()
-}
-
 fn text_fields<'a>(headers: &'a HeaderMap, name: &str) -> Option<Vec<&'a str>> {
     headers
         .get_all(name)
@@ -38,66 +35,23 @@ fn text_fields<'a>(headers: &'a HeaderMap, name: &str) -> Option<Vec<&'a str>> {
         .collect()
 }
 
-fn directive(part: &str) -> Option<(&str, Option<&str>)> {
-    let part = part.trim();
-    let (name, value) = match part.split_once('=') {
-        Some((name, value)) if !value.trim().is_empty() => (name.trim(), Some(value.trim())),
-        Some(_) => return None,
-        None => (part, None),
-    };
-    token(name).then_some((name, value))
-}
-
-fn unquote(value: &str) -> &str {
-    value
-        .strip_prefix('"')
-        .and_then(|value| value.strip_suffix('"'))
-        .unwrap_or(value)
-}
-
-fn seconds(value: Option<&str>) -> Option<u64> {
-    let value = unquote(value?);
-    value
-        .bytes()
-        .all(|byte| byte.is_ascii_digit())
-        .then(|| value.parse().ok())
-        .flatten()
-}
-
 fn hsts(headers: &HeaderMap) -> Value {
     let Some(values) = text_fields(headers, "strict-transport-security") else {
         return malformed();
     };
     let value = match values.as_slice() {
         [] => return absent(),
-        [value] if !value.contains(',') => value,
-        [_] => return malformed(),
+        [value] => value,
         _ => return conflicting(),
     };
-    let (mut max_age, mut include_subdomains, mut preload) = (None, false, false);
-    let mut seen = BTreeSet::new();
-    for part in value.split(';').filter(|part| !part.trim().is_empty()) {
-        let Some((name, value)) = directive(part) else {
-            return malformed();
-        };
-        let name = name.to_ascii_lowercase();
-        if !seen.insert(name.clone()) {
-            return conflicting();
-        }
-        match name.as_str() {
-            "max-age" => max_age = seconds(value),
-            "includesubdomains" if value.is_none() => include_subdomains = true,
-            "preload" if value.is_none() => preload = true,
-            "includesubdomains" | "preload" => return malformed(),
-            _ if value.is_none_or(|value| token(value) || unquote(value) != value) => {}
-            _ => return malformed(),
-        }
-    }
-    match max_age {
-        Some(age) => observed(json!({
-            "max_age_seconds": age, "include_subdomains": include_subdomains, "preload": preload,
+    match parse_hsts(value) {
+        Ok(policy) => observed(json!({
+            "max_age_seconds": policy.max_age_seconds,
+            "include_subdomains": policy.include_subdomains,
+            "preload": policy.preload,
         })),
-        None => malformed(),
+        Err(Error::Malformed) => malformed(),
+        Err(Error::Conflicting) => conflicting(),
     }
 }
 

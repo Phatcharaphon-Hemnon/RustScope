@@ -142,30 +142,11 @@ fn hsts(data: &Value, expected: &Value) -> Option<(bool, Value)> {
         Some(_) => return Some((false, json!({"malformed_header":true}))),
         None => value,
     };
-    let raw = value.as_str()?;
-    let mut ages = raw.split(';').filter_map(|part| {
-        let (key, value) = part.split_once('=').unwrap_or((part, ""));
-        key.trim()
-            .eq_ignore_ascii_case("max-age")
-            .then(|| value.trim())
-    });
-    let age = ages.next().and_then(|age| {
-        let age = age
-            .strip_prefix('"')
-            .and_then(|value| value.strip_suffix('"'))
-            .unwrap_or(age);
-        age.bytes()
-            .all(|b| b.is_ascii_digit())
-            .then(|| age.parse::<u64>().ok())
-            .flatten()
-    });
-    match age {
-        Some(age) if ages.next().is_none() && values.next().is_none() && !raw.contains(',') => {
-            Some((
-                age >= expected["min_max_age_seconds"].as_u64()?,
-                json!({"max_age_seconds":age}),
-            ))
-        }
+    match crate::header_policy::parse_hsts(value.as_str()?) {
+        Ok(policy) if values.next().is_none() => Some((
+            policy.max_age_seconds >= expected["min_max_age_seconds"].as_u64()?,
+            json!({"max_age_seconds":policy.max_age_seconds}),
+        )),
         _ => Some((false, json!({"malformed_header":true}))),
     }
 }
@@ -468,7 +449,9 @@ pub fn check(bundle: &Value, hardcore: bool) -> Result<Value> {
             rule_counts.get_mut(rule_id).expect("supported rule"),
             verdict,
         );
-        let fix = if rule_id == "A02-02" {
+        let fix = if rule_id == "A02-02" && observed["malformed_header"] == true {
+            "Send one Strict-Transport-Security header with a numeric max-age. Correct malformed directives and remove duplicates.".to_owned()
+        } else if rule_id == "A02-02" {
             format!(
                 "Set HSTS max-age on the HTTPS response boundary to at least {} seconds.",
                 expected["min_max_age_seconds"]
