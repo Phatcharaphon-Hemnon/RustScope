@@ -608,6 +608,9 @@
       width:100%;
       font-size:var(--text-sm);
     }
+    .record-diff :is(th,td):last-child {
+      white-space:nowrap;
+    }
     th,td {
       text-align:left;
       padding:var(--space-3) var(--space-4);
@@ -1367,8 +1370,13 @@
       ui.selected = id;
       refresh();
       go('findings',false);
-      byId('detail').tabIndex = -1;
-      byId('detail').focus();
+      focusDetail();
+    }
+    function focusDetail() {
+      const detail = byId('detail');
+      detail.tabIndex = -1;
+      detail.focus({preventScroll:true});
+      detail.scrollIntoView({block:'start'});
     }
     byId('new-check').onclick = () => go(ui.page === 'check' ? 'overview' : 'check');
     byId('start-hardcore').onclick = () => {
@@ -1914,9 +1922,7 @@
           go("findings",false); reset();
           ui.selected = id;
           refresh();
-          const detailNode = byId('detail');
-          detailNode.tabIndex = -1;
-          detailNode.focus();
+          focusDetail();
         })));
         node.append(block);
       });
@@ -1980,7 +1986,7 @@
         !a.has(key) ? 'Added' : !b.has(key) ? 'Removed' : stable(a.get(key)) === stable(b.get(key)) ? 'Same' : 'Changed']);
       const visible = changedOnly ? rows.filter(row => row.at(-1) !== 'Same') : rows;
       if (!visible.length) return el('p', 'No recorded fields changed.', {className:'muted'});
-      return table(['Field', `Build ${left.build}`, `Build ${right.build}`, 'Difference'], visible, (row, values) => {
+      const diff = table(['Field', `Build ${left.build}`, `Build ${right.build}`, 'Difference'], visible, (row, values) => {
         const status = values.at(-1);
         if (status === 'Same') return;
         const tone = status.toLowerCase();
@@ -1988,6 +1994,8 @@
         if (status !== 'Added') row.cells[1].classList.add(tone);
         if (status !== 'Removed') row.cells[2].classList.add(tone);
       });
+      diff.classList.add('record-diff');
+      return diff;
     }
     function compare() {
       const node = byId('comparison');

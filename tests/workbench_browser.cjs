@@ -428,8 +428,33 @@ async function test() {
     const newer = (await cli('history')).history[0].id;
     assert.notEqual(newer, savedAfter);
     await visit('overview');
-    await page.locator('#highlights button').first().click();
-    assert.ok(await page.locator('#detail').isVisible());
+    for (const width of [390, 1360]) {
+      await page.setViewportSize({width, height:660});
+      for (const keyboard of [true, false]) {
+        await visit('overview');
+        const failed = page.locator('#highlights button').filter({hasText:'Failed'}).first();
+        if (keyboard) await failed.press('Enter');
+        else await failed.click();
+        assert.ok(await page.locator('#detail').evaluate(node => node === document.activeElement));
+        for (const selector of ['#detail h2', '#detail .slate p']) {
+          const bounds = await page.locator(selector).first().boundingBox();
+          assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= 660,
+            selector + ' outside viewport at ' + width);
+        }
+        await page.getByRole('button',{name:'Open record comparison'}).click();
+        await noHorizontalOverflow(page);
+        for (const label of ['Difference', 'Changed']) {
+          const lines = await page.locator('#comparison').getByText(label,{exact:true}).first().evaluate(node => {
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            return range.getClientRects().length;
+          });
+          assert.equal(lines, 1, label + ' at ' + width);
+        }
+      }
+    }
+    await page.setViewportSize({width:1360,height:900});
+    await visit('findings');
     await checkDetailVariants(page);
     await page.locator('#search').fill('A02-02/accounts-https');
     await page.locator('#checks button').first().click();
