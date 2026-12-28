@@ -300,7 +300,7 @@ fn gate(out: &mut impl Write, gate: &Value, names: &BTreeMap<String, String>) ->
     };
     for trigger in gate["triggers"].as_array().into_iter().flatten() {
         let reason = match trigger["reason"].as_str() {
-            Some("zero_evaluated_controls") => "No controls evaluated".to_owned(),
+            Some("zero_evaluated_controls") => continue,
             Some("failed_check") => "Failed check".to_owned(),
             _ => label(&safe_field(&trigger["reason"])),
         };
@@ -331,6 +331,9 @@ pub(super) fn assessment(out: &mut impl Write, result: &Value) -> io::Result<()>
         "{} failed    {} not assessed    {} passed",
         total["fail"], total["insufficient_evidence"], total["pass"]
     )?;
+    if total["pass"] == 0 && total["fail"] == 0 {
+        writeln!(out, "No controls evaluated")?;
+    }
 
     let mut checks: Vec<_> = result["checks"].as_array().into_iter().flatten().collect();
     checks.sort_by_key(|check| match check["verdict"].as_str() {

@@ -278,9 +278,15 @@ def test_text_priorities(folder):
     bundle["observations"] = []
     empty = folder / "uncaptured.json"
     empty.write_text(json.dumps(bundle))
-    missing = terminal("check", "--bundle", empty, "--fail-on", "incomplete", code=1)
-    assert "Gate blocked" in missing and "No controls evaluated" in missing
-    assert "all passed" not in missing.lower() and "Set HSTS" not in missing
+    for flags, code, gate in [
+        ([], 0, "Gate disabled"),
+        (["--fail-on", "fail"], 0, "Gate satisfied"),
+        (["--fail-on", "incomplete"], 1, "Gate blocked"),
+    ]:
+        missing = terminal("check", "--bundle", empty, *flags, code=code)
+        assert gate in missing and missing.count("No controls evaluated") == 1
+        assert "No controls evaluated" in missing[:missing.index(gate)]
+        assert "all passed" not in missing.lower() and "Set HSTS" not in missing
 
     report = folder / "priorities.json"
     report.write_text(json.dumps(run("check", "--bundle", source, "--format", "json")))
