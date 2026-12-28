@@ -423,7 +423,10 @@ pub(super) fn actions(out: &mut impl Write, entries: &[Value]) -> io::Result<()>
             label(&safe_field(&action["basis"]))
         )?;
         guidance(out, "Change", &safe_field(&action["change"]))?;
-        guidance(out, "Location", &safe_field(&action["location"]))?;
+        let location = safe_field(&action["location"]);
+        if !location.is_empty() {
+            writeln!(out, "  Location  {location}")?;
+        }
         guidance(
             out,
             "Verify",
@@ -431,7 +434,7 @@ pub(super) fn actions(out: &mut impl Write, entries: &[Value]) -> io::Result<()>
         )?;
         guidance(out, "Example", &safe_field(&action["example"]))?;
         for id in action["check_ids"].as_array().into_iter().flatten() {
-            guidance(out, "Check", &names[&safe_field(id)])?;
+            writeln!(out, "  Check     {}", names[&safe_field(id)])?;
         }
     }
     id_hint(out, &names)
@@ -451,6 +454,23 @@ mod tests {
         assert_eq!(text.matches("A07-URL/shop").count(), 1);
         assert_eq!(text.matches("1 new").count(), 1);
         assert!(text.contains("New failure") && text.contains("Regression"));
+    }
+
+    #[test]
+    fn actions_preserve_spaces_in_locations_and_check_ids() {
+        let mut output = Vec::new();
+        actions(
+            &mut output,
+            &[serde_json::json!({
+                "location":"deploy/orders  api.conf:3",
+                "check_ids":["A02-02/orders  api","A02-02/orders api"]
+            })],
+        )
+        .unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert!(text.contains("Location  deploy/orders  api.conf:3"));
+        assert!(text.contains("Check     A02-02/orders  api\n"));
+        assert!(text.contains("Check     A02-02/orders api\n"));
     }
 
     #[test]

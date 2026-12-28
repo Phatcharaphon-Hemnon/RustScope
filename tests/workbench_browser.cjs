@@ -308,28 +308,44 @@ async function checkAdviceSelection(page, visit, candidate, baseline) {
   await page.locator('#advice-picker summary').click();
   await page.fill('#advice-model','fixture-model');
 
-  // Hold the response while the reviewer opens a different run.
-  let release;
-  const held = new Promise(resolve => { release = resolve; });
+  let onAdvice;
+  async function requestAdvice() {
+    const pending = new Promise(resolve => { onAdvice = resolve; });
+    await page.click('#advice-form button');
+    return pending;
+  }
+  const message = page.locator('#message');
   await page.route('**/action', async route => {
     const request = route.request().postDataJSON();
     if (request.action !== 'advise') return route.continue();
+    const held = new Promise(release => onAdvice({request,release}));
+    if (await held) return route.fulfill({status:500,json:{error:'Fixture failure'}});
     const response = await route.fetch({data:{...request,action:'view'}});
-    await held;
     await route.fulfill({response});
   });
-  const request = page.waitForRequest(req => req.url().endsWith('/action') &&
-    req.postDataJSON().action === 'advise');
-  await page.click('#advice-form button');
-  const payload = (await request).postDataJSON();
+  const success = await requestAdvice();
+  assert.equal(success.request.id, candidate);
+  assert.equal(success.request.baseline_id, baseline);
+  await visit('compare');
+  await page.locator('#saved-baseline').selectOption('');
+  await page.waitForFunction(() => !ui.baselineId);
+  success.release(false);
+  await page.waitForFunction(() => !ui.busy);
+  assert.equal(await message.textContent(), '');
+  await visit('hardcore');
+  const failure = await requestAdvice();
+  failure.release(true);
+  await page.waitForFunction(() => !ui.busy);
+  assert.equal(await message.textContent(), 'Fixture failure');
+  const stale = await requestAdvice();
   await page.locator('#report-history').selectOption('run:' + baseline);
   await page.waitForFunction(id => ui.data.id === id, baseline);
-  release();
+  await page.evaluate(() => notify('New selection'));
+  stale.release(true);
   await page.waitForFunction(() => !ui.busy);
   await page.unroute('**/action');
+  assert.equal(await message.textContent(), 'New selection');
   assert.equal(await page.evaluate(() => ui.data.id), baseline);
-  assert.equal(payload.id, candidate);
-  assert.equal(payload.baseline_id, baseline);
   await page.locator('#report-history').selectOption('run:' + candidate);
   await page.waitForFunction(id => ui.data.id === id && !ui.busy, candidate);
 }

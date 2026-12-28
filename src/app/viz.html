@@ -2397,11 +2397,21 @@
     submit('advice-form', async () => {
       const local_model = byId('advice-model').value.trim();
       if (!local_model) throw new Error('Enter an installed Ollama model ID.');
-      notify('Requesting local model advice…');
+      const pending = 'Requesting local model advice…';
+      notify(pending);
       const {data:run, baselineId} = ui;
-      const data = await action('advise', {id:run.id, baseline_id:baselineId || undefined, local_model});
       // Selecting another run, comparing a baseline or saving a decision replaces the view.
-      if (ui.data !== run || ui.baselineId !== baselineId) return;
+      const current = () => ui.data === run && ui.baselineId === baselineId;
+      let data;
+      try {
+        data = await action('advise', {id:run.id, baseline_id:baselineId || undefined, local_model});
+      } catch (error) {
+        if (current()) throw error;
+      }
+      if (!current()) {
+        if (byId('message').textContent === pending) notify('');
+        return;
+      }
       presentUpdatedRun(data);
       byId('advice-picker').open = false;
       notify(`Local model review · ${label(data.result?.review?.status || 'unavailable')}`);
