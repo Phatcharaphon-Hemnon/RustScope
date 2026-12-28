@@ -213,7 +213,7 @@ def run_checks(key, cert, next_key, next_cert, state, env, binary):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = f"https://127.0.0.1:{server.server_port}/private_path?private_query"
         command = [binary, "check", url, "--format", "json"]
-        checked = subprocess.run(command, capture_output=True, timeout=15, env=env, check=True)
+        checked = subprocess.run([*command, "--include-run-id"], capture_output=True, timeout=15, env=env, check=True)
         report = json.loads(checked.stdout)
         assert report["source"]["method"] == "GET"
         assert len(report["source"]["leaf_sha256"]) == 64
@@ -228,7 +228,9 @@ def run_checks(key, cert, next_key, next_cert, state, env, binary):
         assert gap["observed"] is None and not gap["evidence_refs"]
         decision(report, "A04-URL", "pass", "observed_https_certificate_validated")
         decision(report, "A07-URL", "pass", "visible_cookies_have_secure")
-        assert view(binary, env)["result"] == report
+        saved = view(binary, env)
+        assert report.pop("run_id") == saved["id"]
+        assert saved["result"] == report
         browser = view(binary, env, url)
         assert browser["baseline"] == report
         def verdicts(result):

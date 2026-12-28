@@ -40,6 +40,31 @@ def viz():
         p.wait(timeout=10)
 
 
+def test_agent_run_identity(folder):
+    bundle = EXAMPLES / "release-41.json"
+    args = ["check", "--bundle", bundle, "--include-run-id"]
+    ordinary = json.loads(cli("check", "--bundle", bundle, "--format", "json"))
+    assert "run_id" not in ordinary
+    assert json.loads(cli(*args, "--format", "json")) == dict(ordinary, run_id=None)
+    invalid = subprocess.run([BIN, *args, "--save"], capture_output=True, timeout=30, env=env)
+    assert invalid.returncode == 2 and not invalid.stdout and b"--format json" in invalid.stderr
+    assert not json.loads(cli("history", "--format", "json"))["history"]
+    with viz() as api:
+        saved = subprocess.run([BIN, *args, "--save", "--format", "json", "--fail-on", "fail"],
+                               capture_output=True, timeout=30, env=env)
+        assert saved.returncode == 1, saved.stderr
+        document = folder / "agent.json"
+        document.write_bytes(saved.stdout)
+        result = json.loads(saved.stdout)
+        run_id = result.pop("run_id")
+        assert isinstance(run_id, str) and run_id and run_id.encode() in saved.stderr
+        other = api("check", bundle=json.loads((EXAMPLES / "release-42.json").read_text()))
+        assert other["id"] != run_id
+        assert json.loads(cli("report", run_id, "--format", "json")) == result
+        assert json.loads(cli("next", document, "--format", "json"))
+        assert json.loads(cli("diff", document, other["id"], "--format", "json")) == other["diff"]
+
+
 def test():
     before = EXAMPLES / "release-41.json"
     after = EXAMPLES / "release-42.json"
@@ -114,6 +139,7 @@ def test_selected_run_stays_pinned():
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as state:
         env = dict(os.environ, RUSTSCOPE_STATE=state)
+        test_agent_run_identity(Path(state))
         test()
         test_selected_run_stays_pinned()
     print("Live CLI / viz checks, reports, history, comparisons, triage, exports, settings and restart passed")

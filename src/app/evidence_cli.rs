@@ -10,6 +10,7 @@ use std::{
 const CHECK_HELP: &str = "Usage: rustscope check HTTPS_URL [--bundle FILE] [--format text|json]
        rustscope check --bundle FILE [--format text|json]
        [--mode standard|hardcore] [--local-model MODEL]
+       [--include-run-id]
        [--fail-on fail|incomplete] [--min-severity LEVEL] [--junit FILE] [--save] [--use-policy]
 
 HTTPS assessment: use only an authorized URL.
@@ -17,6 +18,7 @@ One HTTPS request checks certificate validation, HSTS and the Secure flag on coo
 Redirects are not followed. Other response policy observations are supplemental and do not affect verdicts.
 Access control, SQL binding and audit logs require application evidence.
 Add --bundle FILE for the same deployment or omit the URL to check the bundle offline.
+With --format json, --include-run-id adds the saved run ID or null for an unsaved check.
 
 Use --local-model with hardcore mode for advisory review.
 LEVEL is informational, low, medium, high, or critical. A minimum severity alone enables the fail gate.
@@ -144,7 +146,7 @@ async fn check(args: &[&str]) -> Result<i32> {
             "--min-severity",
             "--junit",
         ],
-        &["--save", "--use-policy"],
+        &["--save", "--use-policy", "--include-run-id"],
         0..=1,
     )?;
     let path = options.get("--bundle");
@@ -154,6 +156,11 @@ async fn check(args: &[&str]) -> Result<i32> {
         "Missing HTTPS URL or --bundle FILE"
     );
     let as_json = options.json()?;
+    let include_run_id = options.values.contains_key("--include-run-id");
+    ensure!(
+        !include_run_id || as_json,
+        "--include-run-id requires --format json"
+    );
     let junit_output = options.get("--junit");
     ensure!(
         !junit_output
@@ -173,15 +180,18 @@ async fn check(args: &[&str]) -> Result<i32> {
         &options,
         &["mode", "local-model", "fail-on", "min-severity"],
     );
-    let (result, id) = workbench::assess(&input, options.values.contains_key("--save")).await?;
+    let (mut result, id) = workbench::assess(&input, options.values.contains_key("--save")).await?;
     let triggered = result["gate"]["triggered"] == true;
-    if let Some(id) = id {
+    if let Some(id) = &id {
         eprintln!("Saved {id} · rustscope viz");
     }
     if let Some(output) = junit_output {
         write_file(output, export::junit(&result)?.as_bytes())?;
     }
     if as_json {
+        if include_run_id {
+            result["run_id"] = json!(id);
+        }
         json_output(&result, io::stdout().lock())?;
     } else {
         print_check(&result)?;
