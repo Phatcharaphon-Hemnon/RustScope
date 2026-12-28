@@ -231,7 +231,30 @@ def test_control_decisions(folder):
     check("A09-01", gap, stale={"revision": "checkout-41"})
 
 
+def test_text_coverage(folder):
+    env = {**os.environ, "RUSTSCOPE_STATE": str(folder / "coverage-state")}
+    run("check", "--bundle", ROOT / "examples/release-42.json", "--save", "--format", "json",
+        RUSTSCOPE_STATE=env["RUSTSCOPE_STATE"])
+    run("review", "A02-02/accounts-https", "--decision", "confirmed", "--author", "Alice",
+        "--rationale", "Checked deployment", "--format", "json", RUSTSCOPE_STATE=env["RUSTSCOPE_STATE"])
+
+    def terminal(*args):
+        output = subprocess.check_output([BINARY, *args], env=env, timeout=20).decode("utf-8")
+        assert "\x1b" not in output and "missing_capture" not in output
+        return output
+
+    coverage = terminal("coverage", "latest")
+    assert "Security Misconfiguration" in coverage and "Application" in coverage
+    assert "No capture" in coverage
+    receipts = terminal("findings", "latest", "--search", "receipts-https")
+    assert "A02-02/receipts-https" in receipts and "No capture" in receipts and "Not assessed" in receipts
+    reviewed = terminal("findings", "latest", "--decision", "confirmed")
+    assert "A02-02/accounts-https" in reviewed and "Confirmed" in reviewed
+    assert terminal("findings", "latest", "--search", "no-such-check").strip() == "No matching findings."
+
+
 def main(folder):
+    test_text_coverage(folder)
     test_control_decisions(folder)
     test_ci_identity(folder)
     source = ROOT / "examples/release-42.json"

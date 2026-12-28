@@ -7,6 +7,8 @@ use std::{
     io::{self, Write},
 };
 
+mod text;
+
 const CHECK_HELP: &str = "Usage: rustscope check HTTPS_URL [--bundle FILE] [--format text|json]
        rustscope check --bundle FILE [--format text|json]
        [--mode standard|hardcore] [--local-model MODEL]
@@ -598,29 +600,7 @@ async fn local(command: &str, args: &[&str]) -> Result<()> {
                 return json_output(&data, stdout());
             }
 
-            for row in data["rows"].as_array().into_iter().flatten() {
-                let verdict = match row["verdict"].as_str() {
-                    Some("insufficient_evidence") => "Not assessed",
-
-                    Some("pass") => "Pass",
-
-                    _ => "Fail",
-                };
-
-                println!(
-                    "{} · {} · {verdict}",
-                    safe_field(&row["category"]),
-                    safe_field(&row["source"])
-                );
-
-                for reason in row["missing"].as_array().into_iter().flatten() {
-                    println!("  {}", safe_field(reason));
-                }
-
-                if let Some(step) = workbench::field(row, "next_step") {
-                    println!("  {}", clean(step));
-                }
-            }
+            text::coverage(&mut stdout(), &data)?;
         }
 
         "policy" => {
@@ -762,16 +742,7 @@ async fn local(command: &str, args: &[&str]) -> Result<()> {
             } else if opts.json()? {
                 json_output(&Value::Array(rows), stdout())?;
             } else {
-                for row in rows {
-                    println!(
-                        "{} · {} · {} · {} · {}",
-                        safe_field(&row["id"]),
-                        safe_field(&row["verdict"]),
-                        safe_field(&row["status"]),
-                        safe_field(&row["decision"]),
-                        safe_field(&row["reason"])
-                    );
-                }
+                text::findings(&mut stdout(), &rows)?;
             }
         }
         _ => bail!("Unknown command"),
