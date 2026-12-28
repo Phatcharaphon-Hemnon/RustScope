@@ -2,60 +2,66 @@ use super::{clean, safe_field};
 use crate::domain::SUPPORTED_OWASP_CATEGORIES;
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io::{self, Write},
 };
 
 pub(super) fn label(code: &str) -> String {
     match code {
-        "pass" => "Passed" ,
-        "fail" => "Failed" ,
-        "insufficient_evidence" => "Not assessed" ,
-        "new" => "New failure" ,
-        "persistent" => "Still failing" ,
-        "verified_fixed" => "Verified fixed" ,
-        "not_comparable" => "Not comparable" ,
-        "unchanged" => "Unchanged" ,
-        "regressed" => "Regressed" ,
-        "unverified" => "Unverified" ,
-        "edit_setting" => "Edit setting" ,
-        "inspect_source" => "Inspect source" ,
-        "collect_evidence" => "Collect evidence" ,
-        "confirmed" => "Confirmed" ,
-        "false_positive" => "False positive" ,
-        "accepted_risk" => "Accepted risk" ,
-        "awaiting_verification" => "Awaiting verification" ,
-        "reopen" => "Review reopened" ,
-        "unreviewed" => "Unreviewed" ,
-        "policy_satisfied" => "The captured evidence satisfies policy." ,
-        "policy_violation" => "The captured evidence violates policy." ,
-        "missing_capture" => "No capture was recorded for this control." ,
-        "response_context_missing" => "An older capture lacks response details. Repeat the check to establish a baseline." ,
-        "response_status_changed" => "The HTTP status changed. Confirm the same page was returned." ,
-        "response_kind_changed" => "The response type changed. Check that the same page was returned." ,
-        "fresh_evidence_required" => "Repeat the check with fresh evidence." ,
-        "effective_policy_changed" => "The checks used different policies." ,
-        "candidate_control_missing" => "The current run lacks a matching control." ,
-        "candidate_insufficient_evidence" => "The current run lacks fresh, complete evidence." ,
-        "endpoint_changed" => "These captures cover different endpoints." ,
-        "rule_version_changed" => "The rule changed between these runs." ,
-        "stale_capture" => "The available capture is from a different build or revision." ,
-        "ambiguous_capture" => "The available captures do not identify one current record." ,
-        "incomplete_or_unsupported_capture" => "The current capture is incomplete or uses an unsupported format." ,
-        "no_https_response" => "No HTTPS response was captured." ,
-        "no_set_cookie_in_response" => "The captured response did not include a Set-Cookie header." ,
-        "unreadable_set_cookie" => "At least one Set-Cookie header could not be read." ,
-        "visible_cookie_missing_secure" => "At least one cookie in this response lacked Secure." ,
-        "visible_cookies_have_secure" => "The response cookies captured for this endpoint have the Secure flag." ,
-        "missing_route_role_policy_and_ci_assertion" => "Route and role policy, effective authorization settings, and CI assertions are missing." ,
-        "missing_query_metadata_and_parameter_binding_assertion" => "SQLx call-site metadata and a CI parameter binding assertion are missing." ,
-        "missing_signin_correlation_and_complete_audit_window" => "A completed sign-in correlation and a complete audit window are missing." ,
-        "observed_https_certificate_validated" => "The captured response passed certificate validation." ,
-        "https_certificate_rejected" => "The presented certificate failed validation." ,
-        "application" => "Application" ,
-        "url" => "HTTPS" ,
-        "open" => "Open" ,
-        "control_not_declared_in_report" => "This report omits the control." ,
+        "passing" => "Passing",
+        "no_baseline_failure" => "The baseline showed no failure.",
+        "no_failure" => "No failure was recorded.",
+        "failure_persists" => "The current check still fails.",
+        "fresh_evidence_satisfies_policy" => "Fresh evidence satisfies policy.",
+        "regression" => "Regression",
+        "pass" => "Passed",
+        "fail" => "Failed",
+        "insufficient_evidence" => "Not assessed",
+        "new" => "New failure",
+        "persistent" => "Still failing",
+        "verified_fixed" => "Verified fixed",
+        "not_comparable" => "Not comparable",
+        "unchanged" => "Unchanged",
+        "regressed" => "Regressed",
+        "unverified" => "Unverified",
+        "edit_setting" => "Edit setting",
+        "inspect_source" => "Inspect source",
+        "collect_evidence" => "Collect evidence",
+        "confirmed" => "Confirmed",
+        "false_positive" => "False positive",
+        "accepted_risk" => "Accepted risk",
+        "awaiting_verification" => "Awaiting verification",
+        "reopen" => "Review reopened",
+        "unreviewed" => "Unreviewed",
+        "policy_satisfied" => "The captured evidence satisfies policy.",
+        "policy_violation" => "The captured evidence violates policy.",
+        "missing_capture" => "No capture was recorded for this control.",
+        "response_context_missing" => "An older capture lacks response details. Repeat the check to establish a baseline.",
+        "response_status_changed" => "The HTTP status changed. Confirm the same page was returned.",
+        "response_kind_changed" => "The response type changed. Check that the same page was returned.",
+        "fresh_evidence_required" => "Repeat the check with fresh evidence.",
+        "effective_policy_changed" => "The checks used different policies.",
+        "candidate_control_missing" => "The current run lacks a matching control.",
+        "candidate_insufficient_evidence" => "The current run lacks fresh, complete evidence.",
+        "endpoint_changed" => "These captures cover different endpoints.",
+        "rule_version_changed" => "The rule changed between these runs.",
+        "stale_capture" => "The available capture is from a different build or revision.",
+        "ambiguous_capture" => "The available captures do not identify one current record.",
+        "incomplete_or_unsupported_capture" => "The current capture is incomplete or uses an unsupported format.",
+        "no_https_response" => "No HTTPS response was captured.",
+        "no_set_cookie_in_response" => "The captured response did not include a Set-Cookie header.",
+        "unreadable_set_cookie" => "At least one Set-Cookie header could not be read.",
+        "visible_cookie_missing_secure" => "At least one cookie in this response lacked Secure.",
+        "visible_cookies_have_secure" => "The response cookies captured for this endpoint have the Secure flag.",
+        "missing_route_role_policy_and_ci_assertion" => "Route and role policy, effective authorization settings, and CI assertions are missing.",
+        "missing_query_metadata_and_parameter_binding_assertion" => "SQLx call-site metadata and a CI parameter binding assertion are missing.",
+        "missing_signin_correlation_and_complete_audit_window" => "A completed sign-in correlation and a complete audit window are missing.",
+        "observed_https_certificate_validated" => "The captured response passed certificate validation.",
+        "https_certificate_rejected" => "The presented certificate failed validation.",
+        "application" => "Application",
+        "url" => "HTTPS",
+        "open" => "Open",
+        "control_not_declared_in_report" => "This report omits the control.",
         _ => return clean(code).replace('_', " "),
     }.to_owned()
 }
@@ -81,6 +87,7 @@ pub(super) fn display_ids(ids: &[String]) -> BTreeMap<String, String> {
                 .push(id.clone());
         }
     }
+    let mut reserved: BTreeSet<_> = names.values().cloned().collect();
     for group in groups.into_values() {
         for (index, id) in group.iter().enumerate() {
             let mut end = id.len() - 56;
@@ -95,8 +102,13 @@ pub(super) fn display_ids(ids: &[String]) -> BTreeMap<String, String> {
                     end += 1;
                 }
             }
-            if end < id.len() {
-                names.insert(id.clone(), format!("{}…", clean(&id[..end])));
+            while end < id.len() {
+                let candidate = format!("{}…", clean(&id[..end]));
+                if reserved.insert(candidate.clone()) {
+                    names.insert(id.clone(), candidate);
+                    break;
+                }
+                end += 1;
             }
         }
     }
@@ -152,6 +164,19 @@ mod tests {
         assert_eq!(label("insufficient_evidence"), "Not assessed");
         assert!(label("stale_capture").contains("different build or revision"));
         assert_eq!(label("future_code\x1b"), "future code ");
+    }
+
+    #[test]
+    fn literal_endpoint_names_are_reserved() {
+        let ids = [
+            format!("A02-02/endpoint-abcdef01{}", "0".repeat(56)),
+            "A02-02/endpoint-abcdef01…".to_owned(),
+            "A02-02/endpoint-abcdef010…".to_owned(),
+        ];
+        let names = display_ids(&ids);
+        assert_eq!(names[&ids[0]], "A02-02/endpoint-abcdef0100…");
+        assert_eq!(names[&ids[1]], ids[1]);
+        assert_eq!(names[&ids[2]], ids[2]);
     }
 
     #[test]
