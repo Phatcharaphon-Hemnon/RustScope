@@ -6,6 +6,8 @@ The CLI and workbench share local runs, reviews, filters, exports, and policy de
 
 ## File-based commands for CI and agents
 
+Start with `rustscope capabilities --format json` for offline examples. [Pin and compare runs](docs/CLI.md#pin-and-compare-runs) when other writers share history.
+
 Use this checkout's binary for these commands. The file-based evidence commands work without interactive authentication or a state lock. [Check catalog](docs/CHECKS.md) · [Complete example bundle](examples/release-42.json)
 
 ```sh

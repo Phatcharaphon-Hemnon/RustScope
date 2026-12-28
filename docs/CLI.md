@@ -33,6 +33,7 @@ rustscope viz after.json --baseline before.json --no-open
 | Option | Effect |
 |---|---|
 | `--format text\|json` | Select stdout format. Text is the default. JSON stdout contains one document and diagnostics go to stderr. |
+| `--include-run-id` | With `--format json`, add `run_id` to stdout only. An unsaved check returns `null`. |
 | `--save` | Save a bundle-only check to local history. HTTPS checks save automatically. |
 | `--mode standard\|hardcore` | Select evidence evaluation mode. Standard is the default without saved settings. |
 | `--local-model MODEL` | Request optional local Ollama advice in hardcore mode. |
@@ -42,6 +43,28 @@ rustscope viz after.json --baseline before.json --no-open
 | `--use-policy` | Load saved check defaults. Explicit flags override those defaults. |
 
 The evidence commands exit with `0` on completion and `2` on error. A triggered check gate exits with `1` and still emits the result. Shell scripts that enforce gates should read the exit status as well as parse the result.
+
+## Pin and compare runs
+
+Run `rustscope capabilities --format json` offline to discover seven noninteractive commands. Each `argv` starts with the command name. Replace uppercase tokens with paths, run IDs and check IDs, then pass the tokens directly to `rustscope`. Discovery needs no state or project login.
+
+With permission to write local history, run the following check. Omit `--save` for a file-only bundle workflow. HTTPS checks always save and require permission to contact the endpoint and write history.
+
+```sh
+rustscope check --bundle examples/release-41.json --format json --save --include-run-id --fail-on fail
+```
+
+Read the exit status immediately. On 0 or 1, parse stdout and pin the returned `run_id` as `BEFORE`. Preserve a triggered gate (1) in CI. On 2, stop and read stderr. Substitute the pinned ID below. Copy the full `checks[].id` from the report for `--id`.
+
+```sh
+rustscope report BEFORE --format json
+rustscope next BEFORE --id A02-02/accounts-https --format json
+rustscope check --bundle examples/release-42.json --format json --save --include-run-id --fail-on fail
+```
+
+Apply the same exit handling and pin the fresh result as `AFTER`. Run `rustscope diff BEFORE AFTER --format json`. Only `verified_fixed` confirms a fix. Empty results and `not_comparable` leave the question open. Use model advice only as a suggestion.
+
+For older binaries without discovery or run IDs, save each check's JSON stdout to a distinct authorized file as shown above. Pass the paths to `next` and `diff`. Concurrent writers can change which run `latest` refers to.
 
 ## Browse, review, and export saved runs
 

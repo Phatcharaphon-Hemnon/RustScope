@@ -9,6 +9,8 @@ use std::{
 
 mod text;
 
+const CAPABILITIES_HELP: &str = "Usage: rustscope capabilities --format json
+List local evidence commands and example arguments without opening state.";
 const CHECK_HELP: &str = "Usage: rustscope check HTTPS_URL [--bundle FILE] [--format text|json]
        rustscope check --bundle FILE [--format text|json]
        [--mode standard|hardcore] [--local-model MODEL]
@@ -40,6 +42,7 @@ pub(super) async fn run(command: &str, args: &[&str]) -> Result<i32> {
         println!(
             "{}",
             match command {
+                "capabilities" => CAPABILITIES_HELP,
                 "check" => CHECK_HELP,
                 "diff" => DIFF_HELP,
                 "next" => NEXT_HELP,
@@ -54,6 +57,7 @@ pub(super) async fn run(command: &str, args: &[&str]) -> Result<i32> {
         return Ok(0);
     }
     match command {
+        "capabilities" => capabilities(args).map(|()| 0),
         "check" => check(args).await,
         "diff" => diff(args).await.map(|()| 0),
         "next" => next(args).await.map(|()| 0),
@@ -134,6 +138,42 @@ fn json_output(value: &Value, mut output: impl Write) -> Result<()> {
     writeln!(output)?;
     output.flush()?;
     Ok(())
+}
+
+fn capabilities(args: &[&str]) -> Result<()> {
+    ensure!(args == ["--format", "json"], "{CAPABILITIES_HELP}");
+    let example = |name: &str, args: &[&str], kind: &str| {
+        let mut argv = vec![name];
+        argv.extend_from_slice(args);
+        argv.extend(["--format", "json"]);
+        json!({
+            "name": name,
+            "argv": argv,
+            "result_kind": kind,
+            "saves": if name == "check" { "url_or_explicit_save" } else { "never" },
+        })
+    };
+    let commands = [
+        example(
+            "check",
+            &["--bundle", "BUNDLE", "--save", "--include-run-id"],
+            "object",
+        ),
+        example("history", &[], "object"),
+        example("report", &["RUN"], "object"),
+        example("coverage", &["RUN"], "object"),
+        example("findings", &["RUN"], "array"),
+        example("next", &["RUN", "--id", "CHECK_ID"], "array"),
+        example("diff", &["BEFORE", "AFTER"], "object"),
+    ];
+    let data = json!({
+        "schema_version": 1,
+        "version": env!("CARGO_PKG_VERSION"),
+        "commands": commands,
+        "exit_codes": {"0": "completed", "1": "gate_triggered", "2": "error"},
+        "verdicts": ["pass", "fail", "insufficient_evidence"],
+    });
+    json_output(&data, io::stdout())
 }
 
 async fn check(args: &[&str]) -> Result<i32> {

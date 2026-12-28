@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 
 pub(super) fn print_help() {
     println!("Local workbench (no project login)
-  rustscope check [HTTPS_URL] [--bundle FILE] [--save] [--use-policy]
+  rustscope capabilities --format json
+  rustscope check [HTTPS_URL] [--bundle FILE] [--save] [--use-policy] [--format json --include-run-id]
   rustscope history [--search TEXT] [--offset N] [--format json]
   rustscope report [RUN] [--format json]
   rustscope timeline [RUN] [--offset N] [--format text|json]

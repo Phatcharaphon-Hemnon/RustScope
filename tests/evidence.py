@@ -318,7 +318,52 @@ def test_text_diff(folder):
     assert "17 not comparable" in compare()
 
 
+def test_agent_discovery(folder):
+    state = folder / "agent-state"
+    env = {"RUSTSCOPE_STATE": str(state)}
+    for args in ([], ["--format", "text"], ["--format", "json", "--save"]):
+        run("capabilities", *args, code=2, **env)
+    info = run("capabilities", "--format", "json", **env)
+    assert not state.exists()
+    assert info["schema_version"] == 1
+    assert info["version"] == subprocess.check_output([BINARY, "--version"]).decode().split()[1]
+    assert info["exit_codes"] == {"0": "completed", "1": "gate_triggered", "2": "error"}
+    assert set(info["verdicts"]) == {"pass", "fail", "insufficient_evidence"}
+    commands = {entry["name"]: entry for entry in info["commands"]}
+    assert len(info["commands"]) == 7
+    assert set(commands) == {"check", "history", "report", "coverage", "findings", "next", "diff"}
+
+    def example(name, **values):
+        entry = commands[name]
+        assert entry["saves"] == ("url_or_explicit_save" if name == "check" else "never")
+        assert entry["argv"][0] == name
+        args = [values.get(token, token) for token in entry["argv"]]
+        result = run(*args, **env)
+        array = name in ("next", "findings")
+        assert entry["result_kind"] == ("array" if array else "object")
+        assert isinstance(result, list if array else dict)
+        return result
+
+    before = example("check", BUNDLE=ROOT / "examples/release-41.json")
+    bundle = ROOT / "examples/release-42.json"
+    after = example("check", BUNDLE=bundle)
+    assert before["run_id"] and after["run_id"] and before["run_id"] != after["run_id"]
+    pinned = {"RUN": after["run_id"]}
+    example("history")
+    example("coverage", **pinned)
+    example("findings", **pinned)
+    example("next", **pinned, CHECK_ID="A02-02/accounts-https")
+    example("diff", BEFORE=before["run_id"], AFTER=after["run_id"])
+    report = example("report", **pinned)
+    gated = run("check", "--bundle", bundle, "--format", "json", "--fail-on", "fail", code=1, **env)
+    for result in (after, report, gated):
+        reasons = {item["id"]: item["reason"] for item in result["checks"]}
+        assert reasons["A02-02/accounts-https"] == "policy_violation"
+        assert reasons["A02-02/receipts-https"] == "missing_capture"
+
+
 def main(folder):
+    test_agent_discovery(folder)
     test_text_diff(folder)
     test_text_priorities(folder)
     test_text_coverage(folder)
