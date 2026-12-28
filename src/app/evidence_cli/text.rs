@@ -1,4 +1,4 @@
-use super::{clean, safe_field};
+use super::{clean, compact_value, safe_field};
 use crate::domain::SUPPORTED_OWASP_CATEGORIES;
 use serde_json::Value;
 use std::{
@@ -113,6 +113,104 @@ pub(super) fn display_ids(ids: &[String]) -> BTreeMap<String, String> {
         }
     }
     names
+}
+
+pub(super) fn comparison(out: &mut impl Write, diff: &Value) -> io::Result<()> {
+    writeln!(
+        out,
+        "{} / {} / {} {} -> {}",
+        safe_field(&diff["project"]),
+        safe_field(&diff["environment"]),
+        safe_field(&diff["kind"]),
+        safe_field(&diff["before_build_id"]),
+        safe_field(&diff["after_build_id"])
+    )?;
+    let counts = &diff["counts"];
+    writeln!(
+        out,
+        "{} new  {} still failing  {} not comparable  {} verified fixed  {} unchanged",
+        counts["new"],
+        counts["persistent"],
+        counts["not_comparable"],
+        counts["verified_fixed"],
+        counts["unchanged"]
+    )?;
+    writeln!(out)?;
+    let mut rows: Vec<_> = diff["changes"].as_array().into_iter().flatten().collect();
+    rows.sort_by_key(|row| match row["status"].as_str() {
+        Some("new") => 0,
+        Some("persistent") => 1,
+        Some("not_comparable") => 2,
+        Some("verified_fixed") => 3,
+        _ => 4,
+    });
+    let ids: Vec<_> = rows.iter().map(|row| safe_field(&row["id"])).collect();
+    let names = display_ids(&ids);
+    for (row, id) in rows.into_iter().zip(ids) {
+        print_change(out, row, "", &names[&id])?;
+    }
+    id_hint(out, &names)
+}
+
+pub(super) fn timeline(out: &mut impl Write, data: &Value) -> io::Result<()> {
+    let runs = data["runs"].as_array().into_iter().flatten();
+    let ids: Vec<_> = runs
+        .clone()
+        .flat_map(|run| run["changes"].as_array().into_iter().flatten())
+        .map(|row| safe_field(&row["id"]))
+        .collect();
+    let names = display_ids(&ids);
+    for run in runs {
+        writeln!(
+            out,
+            "{} · {} {}",
+            safe_field(&run["id"]),
+            safe_field(&run["kind"]),
+            safe_field(&run["build_id"])
+        )?;
+        for row in run["changes"].as_array().into_iter().flatten() {
+            print_change(out, row, "  ", &names[&safe_field(&row["id"])])?;
+        }
+        let pending = run["pending"].as_array().map_or(0, Vec::len);
+        writeln!(out, "  {pending} unresolved failure(s)")?;
+    }
+    id_hint(out, &names)
+}
+
+fn print_change(out: &mut impl Write, change: &Value, indent: &str, id: &str) -> io::Result<()> {
+    let status = label(change["status"].as_str().unwrap_or_default());
+    let rule = id.split('/').next().unwrap_or(id);
+    let name = check_name(rule);
+    write!(out, "{indent}{status:<15} {id}")?;
+    if name != rule && indent.len() + 16 + id.chars().count() + 2 + name.len() <= 80 {
+        write!(out, "  {name}")?;
+    }
+    writeln!(out)?;
+    if let Some(trend) = change["trend"].as_str() {
+        writeln!(out, "{indent}  {}", label(trend))?;
+    }
+    if let Some(reason) = change["reason"].as_str() {
+        match reason {
+            "no_failure" if change["status"] == "unchanged" => (),
+            "failure_persists" if change["status"] == "persistent" => (),
+            "fresh_evidence_satisfies_policy" if change["status"] == "verified_fixed" => (),
+            _ => writeln!(out, "{indent}  {}", label(reason))?,
+        }
+    }
+    let delta = &change["delta"];
+    if delta.is_object() {
+        let unit = match delta["unit"].as_str() {
+            Some("cookies") => String::from("cookies with Secure"),
+            _ => safe_field(&delta["unit"]),
+        };
+        writeln!(
+            out,
+            "{indent}  {} -> {} {unit}",
+            compact_value(&delta["before"]),
+            compact_value(&delta["after"])
+        )?;
+    }
+    Ok(())
 }
 
 pub(super) fn coverage(out: &mut impl Write, data: &Value) -> io::Result<()> {
@@ -339,6 +437,18 @@ pub(super) fn actions(out: &mut impl Write, entries: &[Value]) -> io::Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regression_is_one_change() {
+        let diff = serde_json::json!({"counts":{"new":1,"persistent":0,"verified_fixed":0,"not_comparable":0,"unchanged":0},
+        "changes":[{"id":"A07-URL/shop","status":"new","trend":"regression","reason":"no_baseline_failure"}]});
+        let mut out = Vec::new();
+        comparison(&mut out, &diff).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(text.matches("A07-URL/shop").count(), 1);
+        assert_eq!(text.matches("1 new").count(), 1);
+        assert!(text.contains("New failure") && text.contains("Regression"));
+    }
 
     #[test]
     fn shortened_ids_cover_gate_details_and_actions() {

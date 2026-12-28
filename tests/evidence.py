@@ -144,6 +144,8 @@ def test_ci_identity(folder):
     change = changes["changes"][0]
     assert change["status"] == "not_comparable"
     assert change["after"]["reason"] == "stale_capture"
+    text = subprocess.check_output([BINARY, "diff", before, after], timeout=20)
+    assert b"Not comparable" in text and b"Verified fixed" not in text
     assert change["after"]["observed"] is None
 
 
@@ -288,7 +290,30 @@ def test_text_priorities(folder):
     assert "A02-02/accounts-https" in action and "receipts-https" not in action
 
 
+def test_text_diff(folder):
+    before, after = folder / "41.json", folder / "42.json"
+    for build, path in [(41, before), (42, after)]:
+        report = run("check", "--bundle", ROOT / f"examples/release-{build}.json", "--format", "json")
+        path.write_text(json.dumps(report))
+
+    def compare():
+        return subprocess.run([BINARY, "diff", before, after], capture_output=True,
+                              check=True, timeout=20).stdout.decode("utf-8")
+
+    output = compare()
+    assert output.splitlines()[1].split() == (
+        "0 new 1 still failing 1 not comparable 10 verified fixed 5 unchanged".split()
+    )
+    assert max(map(len, output.splitlines())) <= 80
+    assert "60 -> 31536000 seconds" in output
+    assert output.index("Still failing") < output.index("Not comparable") < output.index("Verified fixed")
+    report["checks"] = []
+    after.write_text(json.dumps(report))
+    assert "17 not comparable" in compare()
+
+
 def main(folder):
+    test_text_diff(folder)
     test_text_priorities(folder)
     test_text_coverage(folder)
     test_control_decisions(folder)

@@ -301,45 +301,9 @@ async fn diff(args: &[&str]) -> Result<()> {
         return json_output(&result, io::stdout().lock());
     }
     let mut out = io::stdout().lock();
-    writeln!(
-        out,
-        "{} / {} / {} {} → {}",
-        safe_field(&result["project"]),
-        safe_field(&result["environment"]),
-        safe_field(&result["kind"]),
-        safe_field(&result["before_build_id"]),
-        safe_field(&result["after_build_id"])
-    )?;
-    for change in result["changes"].as_array().into_iter().flatten() {
-        print_change(&mut out, change, "")?;
-    }
+    text::comparison(&mut out, &result)?;
     out.flush()?;
     Ok(())
-}
-
-fn print_change(out: &mut impl Write, change: &Value, indent: &str) -> io::Result<()> {
-    let status = change.get("trend").unwrap_or(&change["status"]);
-    write!(
-        out,
-        "{indent}{} · {} · {}",
-        safe_field(&change["id"]),
-        safe_field(status),
-        safe_field(&change["reason"])
-    )?;
-    let delta = &change["delta"];
-    if delta.is_object() {
-        write!(
-            out,
-            " · {} → {} {}",
-            compact_value(&delta["before"]),
-            compact_value(&delta["after"]),
-            match delta["unit"].as_str() {
-                Some("cookies") => String::from("cookies with Secure"),
-                _ => safe_field(&delta["unit"]),
-            }
-        )?;
-    }
-    writeln!(out)
 }
 
 async fn next(args: &[&str]) -> Result<()> {
@@ -479,20 +443,7 @@ async fn local(command: &str, args: &[&str]) -> Result<()> {
             }
 
             let mut out = stdout();
-            for run in data["runs"].as_array().into_iter().flatten() {
-                writeln!(
-                    out,
-                    "{} · {} {}",
-                    safe_field(&run["id"]),
-                    safe_field(&run["kind"]),
-                    safe_field(&run["build_id"])
-                )?;
-                for change in run["changes"].as_array().into_iter().flatten() {
-                    print_change(&mut out, change, "  ")?;
-                }
-                let pending = run["pending"].as_array().map_or(0, Vec::len);
-                writeln!(out, "  {pending} unresolved failure(s)")?;
-            }
+            text::timeline(&mut out, &data)?;
             if let Some(offset) = data["next_offset"].as_u64() {
                 writeln!(out, "Next page: --offset {offset}")?;
             }
