@@ -1056,7 +1056,7 @@
             <label>CI gate<select id="check-gate"><option value="">Off</option><option value="fail">Failures</option><option value="incomplete">Failures and coverage gaps</option></select></label>
             <label>Minimum severity<select id="check-severity"></select></label>
             <label>Mode<select id="check-mode"><option value="standard">Standard</option><option value="hardcore">Hardcore</option></select></label>
-            <label>Local model<input id="check-model" type="text" autocomplete="off" placeholder="Optional Ollama model"></label>
+            <label>Local model<input id="check-model" type="text" autocomplete="off" placeholder="Optional Ollama model" disabled></label>
           </div>
           <div class="page-tools">
             <label>Preferred export format<select id="preferred-format"></select></label>
@@ -1383,6 +1383,7 @@
       go('check');
       byId('advanced').open = true;
       byId('check-mode').value = 'hardcore';
+      syncModelInput();
     };
     document.addEventListener('keydown', event => {
       if (event.key !== 'Escape') return;
@@ -1769,6 +1770,10 @@
           ui.selected = item.id;
           refresh();
           Array.from(byId('checks').querySelectorAll('button')).find(node => node.dataset.check === item.id)?.focus();
+          const heading = byId('detail').querySelector('h2');
+          const bounds = heading.getBoundingClientRect();
+          if (bounds.top < 0 || bounds.bottom > window.innerHeight)
+            byId('detail').scrollIntoView({block:'start'});
         }, {className:'item'});
         selected.dataset.check = item.id;
         selected.setAttribute('aria-pressed', String(item.id === ui.selected));
@@ -1912,8 +1917,15 @@
         const block = el('details');
         block.append(el('summary', `${label(action.action)} · ${action.setting_id || action.artifact || action.check_ids?.[0] || 'Evidence'}`),
           el('p', action.change), button('Copy Markdown ticket', () => copy(actionMarkdown(action))));
-        for (const key of ["basis","expected","verification","example"]) {
-          if (action[key]) block.append(el("p", key[0].toUpperCase()+key.slice(1)+" · "+show(action[key])));
+        if (action.basis) block.append(el('p', 'Basis · ' + label(action.basis)));
+        const verification = action.verification;
+        if (verification?.requires) block.append(el('p', 'How to verify · ' + verification.requires));
+        if (action.example) block.append(el('p', 'Example · ' + show(action.example)));
+        if (action.expected || verification) {
+          const technical = disclosure('Technical details');
+          if (action.expected) technical.append(el('h3','Expected'), el('pre',show(action.expected)));
+          if (verification) technical.append(el('h3','Verification'), el('pre',show(verification)));
+          block.append(technical);
         }
         array(action.check_ids).forEach(id => block.append(button(id, () => {
           go("findings",false); reset();
@@ -2269,10 +2281,15 @@
     }
     window.currentAssessment = () => ui.data?.result ? structuredClone(ui.data.result) : null;
     window.openAssessment = result => loadAssessment(result);
+    function syncModelInput() {
+      byId('check-model').disabled = byId('check-mode').value !== 'hardcore';
+    }
+    byId('check-mode').onchange = syncModelInput;
     function selectedPolicy() {
+      const mode = byId('check-mode').value;
       return {
         fail_on:byId('check-gate').value || undefined, min_severity:byId('check-severity').value || undefined,
-        mode:byId('check-mode').value || undefined, local_model:byId('check-model').value.trim() || undefined,
+        mode, local_model:mode === 'hardcore' ? byId('check-model').value.trim() || undefined : undefined,
       };
     }
     async function runCheck() {
@@ -2357,6 +2374,7 @@
         ['mode','check-mode'],['local_model','check-model'],['format','preferred-format']]) {
         byId(field).value = settings[key] ?? ({format:'json',mode:'standard'}[key] || '');
       }
+      syncModelInput();
       byId('export-format').value = byId('preferred-format').value;
       status('policy-status', 'Saved defaults loaded into the form.');
     }, 'policy-status');
@@ -2380,7 +2398,10 @@
       const local_model = byId('advice-model').value.trim();
       if (!local_model) throw new Error('Enter an installed Ollama model ID.');
       notify('Requesting local model advice…');
-      const data = await action('advise', {id:ui.data.id,local_model});
+      const {data:run, baselineId} = ui;
+      const data = await action('advise', {id:run.id, baseline_id:baselineId || undefined, local_model});
+      // Selecting another run, comparing a baseline or saving a decision replaces the view.
+      if (ui.data !== run || ui.baselineId !== baselineId) return;
       presentUpdatedRun(data);
       byId('advice-picker').open = false;
       notify(`Local model review · ${label(data.result?.review?.status || 'unavailable')}`);

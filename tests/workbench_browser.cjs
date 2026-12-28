@@ -300,6 +300,40 @@ async function checkOverview(page, result, visit) {
 }
 
 
+async function checkAdviceSelection(page, visit, candidate, baseline) {
+  await visit('compare');
+  await page.locator('#saved-baseline').selectOption(baseline);
+  await page.waitForFunction(id => ui.baselineId === id, baseline);
+  await visit('hardcore');
+  await page.locator('#advice-picker summary').click();
+  await page.fill('#advice-model','fixture-model');
+
+  // Hold the response while the reviewer opens a different run.
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route('**/action', async route => {
+    const request = route.request().postDataJSON();
+    if (request.action !== 'advise') return route.continue();
+    const response = await route.fetch({data:{...request,action:'view'}});
+    await held;
+    await route.fulfill({response});
+  });
+  const request = page.waitForRequest(req => req.url().endsWith('/action') &&
+    req.postDataJSON().action === 'advise');
+  await page.click('#advice-form button');
+  const payload = (await request).postDataJSON();
+  await page.locator('#report-history').selectOption('run:' + baseline);
+  await page.waitForFunction(id => ui.data.id === id, baseline);
+  release();
+  await page.waitForFunction(() => !ui.busy);
+  await page.unroute('**/action');
+  assert.equal(await page.evaluate(() => ui.data.id), baseline);
+  assert.equal(payload.id, candidate);
+  assert.equal(payload.baseline_id, baseline);
+  await page.locator('#report-history').selectOption('run:' + candidate);
+  await page.waitForFunction(id => ui.data.id === id && !ui.busy, candidate);
+}
+
 async function test() {
   assert.ok(process.env.CHROMIUM_PATH, 'Set CHROMIUM_PATH to the Chromium executable.');
   const state = await fs.mkdtemp(path.join(os.tmpdir(), 'rustscope-workbench-browser-'));
@@ -342,6 +376,7 @@ async function test() {
     await checkSizes(page);
 
     const before = await cli('check','--bundle',fixture(41),'--save');
+    const savedBefore = (await cli('history')).history[0].id;
     await waitForText(page,'#release','Build 41');
     assert.deepEqual(await page.evaluate(() => window.currentAssessment()), before);
 
@@ -427,6 +462,36 @@ async function test() {
     await cli('check','--bundle',fixture(41),'--save');
     const newer = (await cli('history')).history[0].id;
     assert.notEqual(newer, savedAfter);
+    await page.waitForFunction(() => !ui.busy);
+    await checkAdviceSelection(page, visit, savedAfter, savedBefore);
+    await visit('hardcore');
+    await page.click('#start-hardcore');
+    const model = page.locator('#check-model');
+    assert.ok(await model.isEnabled());
+    await model.fill('fixture-model');
+    await page.selectOption('#check-mode','standard');
+    assert.ok(await model.isDisabled());
+    await page.click('#save-defaults');
+    await waitForText(page,'#policy-status','Defaults saved');
+    await page.selectOption('#check-mode','hardcore');
+    await page.click('#load-defaults');
+    await waitForText(page,'#policy-status','Saved defaults loaded');
+    assert.ok(await model.isDisabled());
+    await page.click('#new-check');
+    await visit('fixes');
+    const fix = page.locator('#queue > details').first();
+    await fix.locator('summary').first().click();
+    assert.match(await fix.innerText(), /How to verify · Capture fresh HTTPS headers/);
+    assert.doesNotMatch(await fix.innerText(), /"jobs"|"resources"/);
+    await fix.locator('details summary').click();
+    assert.match(await fix.innerText(), /"jobs"/);
+    await page.setViewportSize({width:1280,height:720});
+    await visit('findings');
+    const audit = page.locator('#checks [data-check^=A09]');
+    await audit.click();
+    const heading = await page.locator('#detail h2').boundingBox();
+    assert.ok(heading.y >= 0 && heading.y + heading.height <= 720, JSON.stringify(heading));
+    assert.ok(await audit.evaluate(node => document.activeElement === node));
     await visit('overview');
     for (const width of [390, 1360]) {
       await page.setViewportSize({width, height:660});
