@@ -223,66 +223,7 @@ fn print_field(out: &mut impl Write, label: &str, value: &Value) -> io::Result<(
 
 fn print_check(result: &Value) -> Result<()> {
     let mut out = io::stdout().lock();
-    writeln!(
-        out,
-        "{} / {} / build {} · {} mode",
-        safe_field(&result["project"]),
-        safe_field(&result["environment"]),
-        safe_field(&result["build_id"]),
-        safe_field(&result["mode"])
-    )?;
-    for check in result["checks"].as_array().into_iter().flatten() {
-        writeln!(
-            out,
-            "{} · {} · {} severity · {}",
-            safe_field(&check["id"]),
-            if check["verdict"] == "insufficient_evidence" {
-                "Not assessed".to_owned()
-            } else {
-                safe_field(&check["verdict"])
-            },
-            safe_field(&check["severity"]),
-            safe_field(&check["reason"])
-        )?;
-        print_field(&mut out, "Location", &check["location"])?;
-        let observed = if check["observed"].is_null() {
-            "Unavailable".to_owned()
-        } else {
-            compact_value(&check["observed"])
-        };
-        writeln!(out, "  Expected · {}", compact_value(&check["expected"]))?;
-        writeln!(out, "  Observed · {observed}")?;
-        match check["verdict"].as_str() {
-            Some("fail") => print_field(&mut out, "Fix", &check["fix"])?,
-            Some("insufficient_evidence") => {
-                print_field(&mut out, "Capture needed", &check["artifact"])?;
-                print_field(&mut out, "Producing job", &check["job"])?;
-            }
-            _ => continue,
-        }
-        print_field(&mut out, "Verify", &check["verify"])?;
-    }
-    let total = &result["coverage"]["total"];
-    writeln!(
-        out,
-        "{} passed · {} failed · {} not assessed",
-        total["pass"], total["fail"], total["insufficient_evidence"]
-    )?;
-    for id in result["gate"]["unknown_severity_ids"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
-        writeln!(out, "Unknown severity · {}", safe_field(id))?;
-    }
-    for trigger in result["gate"]["triggers"].as_array().into_iter().flatten() {
-        writeln!(
-            out,
-            "Gate triggered · {} {}",
-            safe_field(&trigger["reason"]),
-            safe_field(&trigger["check_id"])
-        )?;
-    }
+    text::assessment(&mut out, result)?;
     if result["mode"] == "hardcore" || result["review"].is_object() {
         print_review(&mut out, result)?;
     }
@@ -417,29 +358,7 @@ async fn next(args: &[&str]) -> Result<()> {
         return json_output(&actions, io::stdout().lock());
     }
     let mut out = io::stdout().lock();
-    if entries.is_empty() {
-        writeln!(out, "No matching actions.")?;
-    }
-    for action in entries {
-        let ids = action["check_ids"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(safe_field)
-            .collect::<Vec<_>>()
-            .join(", ");
-        writeln!(
-            out,
-            "{} ({}) · {}\n  {}",
-            safe_field(&action["action"]),
-            safe_field(&action["basis"]),
-            ids,
-            safe_field(&action["change"])
-        )?;
-        print_field(&mut out, "Location", &action["location"])?;
-        print_field(&mut out, "Verify", &action["verification"]["requires"])?;
-        print_field(&mut out, "Example", &action["example"])?;
-    }
+    text::actions(&mut out, entries)?;
     out.flush()?;
     Ok(())
 }

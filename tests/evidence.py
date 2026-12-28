@@ -253,7 +253,43 @@ def test_text_coverage(folder):
     assert terminal("findings", "latest", "--search", "no-such-check").strip() == "No matching findings."
 
 
+def test_text_priorities(folder):
+    source = ROOT / "examples/release-42.json"
+
+    def terminal(*args, code=0):
+        result = subprocess.run([BINARY, *args], capture_output=True, timeout=20,
+                                env=dict(os.environ, RUSTSCOPE_STATE=str(folder / "priorities")))
+        assert result.returncode == code, result.stderr
+        return result.stdout.decode("utf-8")
+
+    output = terminal("check", "--bundle", source, "--fail-on", "incomplete", code=1)
+    failed = output.index("Failed        A02  HTTPS headers (HSTS)    accounts-https")
+    assert "Gate blocked" in output[:failed]
+    assert "1 failed    1 not assessed    15 passed" in output[:failed]
+    gap = output.index("Not assessed  A02  HTTPS headers (HSTS)    receipts-https")
+    assert failed < output.index("Set HSTS max-age") < gap < output.index("capture-https-headers") < output.index("Passed")
+    assert max(map(len, output.splitlines()[:12])) <= 80
+    assert "Gate disabled" in terminal("check", "--bundle", source)
+    assert "Gate satisfied" in terminal("check", "--bundle", source, "--min-severity", "high")
+
+    bundle = json.loads(source.read_text())
+    bundle["observations"] = []
+    empty = folder / "uncaptured.json"
+    empty.write_text(json.dumps(bundle))
+    missing = terminal("check", "--bundle", empty, "--fail-on", "incomplete", code=1)
+    assert "Gate blocked" in missing and "No controls evaluated" in missing
+    assert "all passed" not in missing.lower() and "Set HSTS" not in missing
+
+    report = folder / "priorities.json"
+    report.write_text(json.dumps(run("check", "--bundle", source, "--format", "json")))
+    action = terminal("next", report, "--id", "A02-02/accounts-https")
+    assert "Confirmed" in action and "deploy/accounts.conf:17" in action
+    assert "Set HSTS max-age" in action and "Capture fresh HTTPS headers" in action
+    assert "A02-02/accounts-https" in action and "receipts-https" not in action
+
+
 def main(folder):
+    test_text_priorities(folder)
     test_text_coverage(folder)
     test_control_decisions(folder)
     test_ci_identity(folder)

@@ -129,10 +129,7 @@ pub(super) fn coverage(out: &mut impl Write, data: &Value) -> io::Result<()> {
         for reason in row["missing"].as_array().into_iter().flatten() {
             writeln!(out, "  {}", label(reason.as_str().unwrap_or_default()))?;
         }
-        let step = safe_field(&row["next_step"]);
-        if !step.is_empty() {
-            writeln!(out, "  Next  {step}")?;
-        }
+        guidance(out, "Next", &safe_field(&row["next_step"]))?;
     }
     Ok(())
 }
@@ -149,15 +146,218 @@ pub(super) fn findings(out: &mut impl Write, rows: &[Value]) -> io::Result<()> {
         writeln!(out, "  {}  |  {}", field("status"), field("decision"))?;
         writeln!(out, "  {}", field("reason"))?;
     }
-    if ids.iter().any(|id| names[id] != *id) {
+    id_hint(out, &names)
+}
+
+fn id_hint(out: &mut impl Write, names: &BTreeMap<String, String>) -> io::Result<()> {
+    if names.iter().any(|(id, name)| id != name) {
         writeln!(out, "Use --format json for full check IDs.")?;
     }
     Ok(())
 }
 
+pub(super) fn check_name(rule: &str) -> &str {
+    match rule {
+        "A01-01" => "Route authorization",
+        "A02-02" => "HTTPS headers (HSTS)",
+        "A04-04" => "TLS transport",
+        "A05-01" => "Query parameter binding",
+        "A07-07" => "Session cookies",
+        "A09-01" => "Sign-in audit",
+        "A04-URL" => "HTTPS certificate",
+        "A07-URL" => "Cookie Secure flag",
+        _ => rule,
+    }
+}
+
+fn guidance(out: &mut impl Write, title: &str, message: &str) -> io::Result<()> {
+    let mut words = message.split_whitespace();
+    let Some(first) = words.next() else {
+        return Ok(());
+    };
+    let mut line = format!("  {title:<9} {first}");
+    for word in words {
+        if line.chars().count() + word.chars().count() >= 80 {
+            writeln!(out, "{line}")?;
+            line = format!("{:12}", "");
+        } else {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    writeln!(out, "{line}")
+}
+
+fn gate(out: &mut impl Write, gate: &Value, names: &BTreeMap<String, String>) -> io::Result<()> {
+    let state = match gate["triggered"].as_bool() {
+        None => return Ok(()),
+        Some(true) => "blocked",
+        Some(false) if gate["fail_on"].is_null() && gate["min_severity"].is_null() => "disabled",
+        Some(false) => "satisfied",
+    };
+    writeln!(out, "Gate {state}")?;
+    let display = |value: &Value| {
+        let id = safe_field(value);
+        names.get(&id).cloned().unwrap_or(id)
+    };
+    for trigger in gate["triggers"].as_array().into_iter().flatten() {
+        let reason = match trigger["reason"].as_str() {
+            Some("zero_evaluated_controls") => "No controls evaluated".to_owned(),
+            Some("failed_check") => "Failed check".to_owned(),
+            _ => label(&safe_field(&trigger["reason"])),
+        };
+        writeln!(out, "  {reason}  {}", display(&trigger["check_id"]))?;
+    }
+    for id in gate["unknown_severity_ids"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        writeln!(out, "  Unknown severity  {}", display(id))?;
+    }
+    Ok(())
+}
+
+pub(super) fn assessment(out: &mut impl Write, result: &Value) -> io::Result<()> {
+    writeln!(
+        out,
+        "{} / {} / build {}    {} mode",
+        safe_field(&result["project"]),
+        safe_field(&result["environment"]),
+        safe_field(&result["build_id"]),
+        safe_field(&result["mode"])
+    )?;
+    let total = &result["coverage"]["total"];
+    writeln!(
+        out,
+        "{} failed    {} not assessed    {} passed",
+        total["fail"], total["insufficient_evidence"], total["pass"]
+    )?;
+
+    let mut checks: Vec<_> = result["checks"].as_array().into_iter().flatten().collect();
+    checks.sort_by_key(|check| match check["verdict"].as_str() {
+        Some("fail") => 0,
+        Some("pass") => 2,
+        _ => 1,
+    });
+    let ids: Vec<_> = checks
+        .iter()
+        .map(|check| safe_field(&check["id"]))
+        .collect();
+    let names = display_ids(&ids);
+    gate(out, &result["gate"], &names)?;
+    for check in &checks {
+        if check["verdict"] == "pass" {
+            continue;
+        }
+        let rule = safe_field(&check["rule_id"]);
+        let category = safe_field(&check["category"]);
+        let category = category.split(':').next().unwrap_or_default();
+        let id = &names[&safe_field(&check["id"])];
+        let resource = id.split_once('/').map_or(id.as_str(), |(_, name)| name);
+        writeln!(
+            out,
+            "\n{:<12}  {category}  {:<22}  {resource}",
+            label(&safe_field(&check["verdict"])),
+            check_name(&rule)
+        )?;
+        guidance(out, "Reason", &label(&safe_field(&check["reason"])))?;
+        match check["verdict"].as_str() {
+            Some("fail") => guidance(out, "Fix", &safe_field(&check["fix"]))?,
+            Some("insufficient_evidence") => {
+                guidance(out, "Capture", &safe_field(&check["artifact"]))?;
+                guidance(out, "Job", &safe_field(&check["job"]))?;
+            }
+            _ => continue,
+        }
+        guidance(out, "Verify", &safe_field(&check["verify"]))?;
+    }
+
+    writeln!(out, "\nCheck details")?;
+    for (check, id) in checks.iter().zip(ids) {
+        writeln!(
+            out,
+            "{}  {}  {} severity",
+            label(&safe_field(&check["verdict"])),
+            names[&id],
+            safe_field(&check["severity"])
+        )?;
+        super::print_field(out, "Location", &check["location"])?;
+        writeln!(
+            out,
+            "  Expected · {}",
+            super::compact_value(&check["expected"])
+        )?;
+        let observed = if check["observed"].is_null() {
+            "Unavailable".to_owned()
+        } else {
+            super::compact_value(&check["observed"])
+        };
+        writeln!(out, "  Observed · {observed}")?;
+        if check["verdict"] == "pass" {
+            guidance(out, "Reason", &label(&safe_field(&check["reason"])))?;
+        }
+    }
+    id_hint(out, &names)
+}
+
+pub(super) fn actions(out: &mut impl Write, entries: &[Value]) -> io::Result<()> {
+    if entries.is_empty() {
+        return writeln!(out, "No matching actions.");
+    }
+    let ids: Vec<_> = entries
+        .iter()
+        .flat_map(|entry| entry["check_ids"].as_array().into_iter().flatten())
+        .map(safe_field)
+        .collect();
+    let names = display_ids(&ids);
+    for (index, action) in entries.iter().enumerate() {
+        if index > 0 {
+            writeln!(out)?;
+        }
+        writeln!(
+            out,
+            "{} ({})",
+            label(&safe_field(&action["action"])),
+            label(&safe_field(&action["basis"]))
+        )?;
+        guidance(out, "Change", &safe_field(&action["change"]))?;
+        guidance(out, "Location", &safe_field(&action["location"]))?;
+        guidance(
+            out,
+            "Verify",
+            &safe_field(&action["verification"]["requires"]),
+        )?;
+        guidance(out, "Example", &safe_field(&action["example"]))?;
+        for id in action["check_ids"].as_array().into_iter().flatten() {
+            guidance(out, "Check", &names[&safe_field(id)])?;
+        }
+    }
+    id_hint(out, &names)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortened_ids_cover_gate_details_and_actions() {
+        let id = format!("A07-URL/endpoint-{}", "a".repeat(64));
+        let mut output = Vec::new();
+        assessment(
+            &mut output,
+            &serde_json::json!({
+                "gate":{"triggered":true,"triggers":[{"check_id":id,"reason":"failed_check"}]},
+                "checks":[{"id":id,"verdict":"fail","rule_id":"A07-URL","category":"A07:2025"}]
+            }),
+        )
+        .unwrap();
+        actions(&mut output, &[serde_json::json!({"check_ids":[id]})]).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert!(!text.contains(&id));
+        assert_eq!(text.matches("A07-URL/endpoint-aaaaaaaa…").count(), 3);
+        assert_eq!(text.matches("--format json").count(), 2);
+    }
 
     #[test]
     fn labels_keep_unknowns_safe() {
