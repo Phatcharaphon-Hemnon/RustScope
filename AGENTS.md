@@ -6,6 +6,8 @@ The CLI and workbench share local runs, reviews, filters, exports, and policy de
 
 ## File-based commands for CI and agents
 
+Start with `rustscope capabilities --format json` for offline examples. [Pin and compare runs](docs/CLI.md#pin-and-compare-runs) when other writers share history.
+
 Use this checkout's binary for these commands. The file-based evidence commands work without interactive authentication or a state lock. [Check catalog](docs/CHECKS.md) · [Complete example bundle](examples/release-42.json)
 
 ```sh
@@ -45,3 +47,4 @@ Read `coverage` and `assessment_scope` before summarizing a report. Retain the r
 - Read the [project report schema](docs/PROJECTS.md) and the [evidence flow](docs/ARCHITECTURE.md).
 - Consult Context7 first when you need library, framework, SDK, or API documentation. Use the version in the manifest or lockfile when known. Fall back to the official docs when Context7 lacks the relevant documentation and flag version mismatches that affect your work.
 - Run `cargo fmt --check` and `cargo test --locked` to verify changes. See the [development guide](docs/DEVELOPMENT.md) for CLI and browser integration tests.
+- For paired URL workflow measurements, use `python3 tests/workbench_benchmark.py --profile release --baseline BASELINE_BINARY` on Linux with release builds. [Benchmark setup](docs/PERFORMANCE.md#rustscope-20-url-workflow)

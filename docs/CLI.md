@@ -4,6 +4,10 @@ Run `rustscope --help` for usage and the supported OWASP categories, or `rustsco
 
 ## Check evidence and compare results
 
+For an **HTTPS assessment**, use only an authorized URL. One HTTPS request checks certificate validation, HSTS and the Secure flag on cookies returned here. Redirects are not followed. Other response policy observations are supplemental and do not affect verdicts.
+
+Access control, SQL binding and audit logs require application evidence. Add `--bundle FILE` from the same deployment to evaluate both sources together. Omit the URL to evaluate the bundle offline. A missing access control test leaves A01 **Not assessed**. It tells you nothing about whether the application granted access.
+
 ```sh
 rustscope check --bundle examples/release-41.json --format json > before.json
 rustscope check --bundle examples/release-42.json --format json > after.json
@@ -29,6 +33,7 @@ rustscope viz after.json --baseline before.json --no-open
 | Option | Effect |
 |---|---|
 | `--format text\|json` | Select stdout format. Text is the default. JSON stdout contains one document and diagnostics go to stderr. |
+| `--include-run-id` | With `--format json`, add `run_id` to stdout only. An unsaved check returns `null`. |
 | `--save` | Save a bundle-only check to local history. HTTPS checks save automatically. |
 | `--mode standard\|hardcore` | Select evidence evaluation mode. Standard is the default without saved settings. |
 | `--local-model MODEL` | Request optional local Ollama advice in hardcore mode. |
@@ -39,6 +44,28 @@ rustscope viz after.json --baseline before.json --no-open
 
 The evidence commands exit with `0` on completion and `2` on error. A triggered check gate exits with `1` and still emits the result. Shell scripts that enforce gates should read the exit status as well as parse the result.
 
+## Pin and compare runs
+
+Run `rustscope capabilities --format json` offline to discover seven noninteractive commands. Each `argv` starts with the command name. Replace uppercase tokens with paths, run IDs and check IDs, then pass the tokens directly to `rustscope`. Discovery needs no state or project login.
+
+With permission to write local history, run the following check. Omit `--save` for a file-only bundle workflow. HTTPS checks always save and require permission to contact the endpoint and write history.
+
+```sh
+rustscope check --bundle examples/release-41.json --format json --save --include-run-id --fail-on fail
+```
+
+Read the exit status immediately. On 0 or 1, parse stdout and pin the returned `run_id` as `BEFORE`. Preserve a triggered gate (1) in CI. On 2, stop and read stderr. Substitute the pinned ID below. Copy the full `checks[].id` from the report for `--id`.
+
+```sh
+rustscope report BEFORE --format json
+rustscope next BEFORE --id A02-02/accounts-https --format json
+rustscope check --bundle examples/release-42.json --format json --save --include-run-id --fail-on fail
+```
+
+Apply the same exit handling and pin the fresh result as `AFTER`. Run `rustscope diff BEFORE AFTER --format json`. Only `verified_fixed` confirms a fix. Empty results and `not_comparable` leave the question open. Use model advice only as a suggestion.
+
+For older binaries without discovery or run IDs, save each check's JSON stdout to a distinct authorized file as shown above. Pass the paths to `next` and `diff`. Concurrent writers can change which run `latest` refers to.
+
 ## Browse, review, and export saved runs
 
 `RUN` can be a run ID, `latest`, or `previous`. Omit it to use `latest`. Local history uses `history` without a project argument. For authenticated project reports, use `history PROJECT`.
@@ -48,6 +75,8 @@ The evidence commands exit with `0` on completion and `2` on error. A triggered 
 | `history [--search TEXT] [--offset N] [--format text\|json]` | List local runs and discover IDs. |
 | `save RESULT [--format text\|json]` | Save a result file to the local ledger. |
 | `report [RUN] [--format text\|json]` | Read a saved assessment and any saved local advice. |
+| `timeline [RUN] [--offset N] [--format text\|json]` | Show up to 50 saved observations in the selected scope, newest first. Pin an explicit run ID to navigate pages. |
+| `coverage [RUN or RESULT] [--format text\|json]` | Explain which controls the report assessed, grouped by OWASP category and evidence source. |
 | `findings [RUN] [FILTERS] [--format text\|json]` | List selected check records, review decisions, and comparison state. |
 | `review CHECK_ID... --decision DECISION --author NAME --rationale NOTE [--review-date DATE] [--run RUN] [--format text\|json]` | Record a local review for one or more check IDs. `DATE` uses `YYYY-MM-DD`. |
 | `export [RUN] [FILTERS] [--format FORMAT] [--output FILE]` | Write a filtered report as `json`, `csv`, `html`, `markdown`, or `junit`. The format defaults to the saved export format or JSON. Omit `--output` to write to stdout. |
@@ -55,6 +84,10 @@ The evidence commands exit with `0` on completion and `2` on error. A triggered 
 | `policy [--mode standard\|hardcore] [--fail-on fail\|incomplete] [--min-severity LEVEL] [--local-model MODEL] [--export-format FORMAT] [--reset]` | Read or set shared workbench defaults. Use `--reset` to clear defaults. The command returns JSON. |
 
 For `findings` and `export`, use `--search TEXT`, `--verdict VALUE`, `--change VALUE`, `--decision VALUE`, `--severity LEVEL`, `--rule ID`, `--status VALUE`, or `--baseline RUN`. Filters combine. `--rule` uses the rule ID, such as `A02-02`. Verdicts include `pass`, `fail`, and `insufficient_evidence`. Change filters use comparison values such as `verified_fixed` or `not_comparable`. Status filters use lifecycle values such as `open`, `persistent`, `regressed`, or `unverified`.
+
+Timeline entries carry unresolved failures across missing or incompatible captures. A fresh comparison can verify a fix only under the same control and policy. The URL response checks also require the same endpoint, HTTP status and media kind. A login page that returns the same status and media type requires additional application evidence to identify it. A failed transport attempt appears as an error outside the saved observations.
+
+Reviews apply to the selected run ID. Use `--run RUN` to review the same capture after a new one arrives.
 
 Valid review decisions are `confirmed`, `false_positive`, `accepted_risk`, and `awaiting_verification`. Use the full check ID including the resource name.
 

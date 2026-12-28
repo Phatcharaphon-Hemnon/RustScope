@@ -2,7 +2,7 @@ use crate::{auth, evidence};
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{
     Client, Response, Url,
-    header::{HeaderMap, SET_COOKIE, STRICT_TRANSPORT_SECURITY},
+    header::{HeaderMap, STRICT_TRANSPORT_SECURITY},
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -11,6 +11,9 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use url::Host;
+
+mod context;
+mod policies;
 
 const MIN_HSTS_AGE: u64 = 31_536_000;
 const UNKNOWN: &str = "insufficient_evidence";
@@ -158,62 +161,6 @@ fn header_presence(headers: &HeaderMap) -> Value {
     .into()
 }
 
-fn cookie_summary(headers: &HeaderMap) -> (&'static str, &'static str, Value) {
-    let (mut total, mut secure, mut http_only, mut same_site, mut unreadable) = (0, 0, 0, 0, 0);
-    for value in headers.get_all(SET_COOKIE) {
-        total += 1;
-        let Ok(value) = value.to_str() else {
-            unreadable += 1;
-            continue;
-        };
-        let mut fields = value.split(';');
-        let valid_pair = fields
-            .next()
-            .and_then(|pair| pair.split_once('='))
-            .is_some_and(|(name, _)| {
-                reqwest::header::HeaderName::from_bytes(name.trim().as_bytes()).is_ok()
-            });
-        if !valid_pair {
-            unreadable += 1;
-            continue;
-        }
-        let (mut has_secure, mut has_http_only, mut has_same_site) = (false, false, false);
-        for attribute in fields {
-            let (name, value) = attribute.split_once('=').unwrap_or((attribute, ""));
-            let name = name.trim();
-            has_secure |= name.eq_ignore_ascii_case("Secure");
-            has_http_only |= name.eq_ignore_ascii_case("HttpOnly");
-            has_same_site |= name.eq_ignore_ascii_case("SameSite")
-                && ["Strict", "Lax", "None"]
-                    .iter()
-                    .any(|mode| value.trim().eq_ignore_ascii_case(mode));
-        }
-        secure += usize::from(has_secure);
-        http_only += usize::from(has_http_only);
-        same_site += usize::from(has_same_site);
-    }
-    let (verdict, reason) = if total == 0 {
-        (UNKNOWN, "no_set_cookie_in_response")
-    } else if secure < total - unreadable {
-        ("fail", "visible_cookie_missing_secure")
-    } else if unreadable > 0 {
-        (UNKNOWN, "unreadable_set_cookie")
-    } else {
-        ("pass", "visible_cookies_have_secure")
-    };
-    (
-        verdict,
-        reason,
-        json!({
-            "set_cookie_count": total,
-            "secure_count": secure,
-            "http_only_count": http_only,
-            "explicit_same_site_count": same_site,
-            "unreadable_count": unreadable,
-        }),
-    )
-}
-
 fn result(url: &Url, fixture: bool, response: Option<&Response>) -> Result<Value> {
     let project = url.origin().ascii_serialization();
     let trust = if fixture {
@@ -251,16 +198,15 @@ fn result(url: &Url, fixture: bool, response: Option<&Response>) -> Result<Value
         }),
         false,
     )?;
-    let fingerprint = response
-        .and_then(|response| response.extensions().get::<reqwest::tls::TlsInfo>())
-        .and_then(|tls| tls.peer_certificate())
-        .map(|der| hex::encode(Sha256::digest(der)));
+    let fingerprint =
+        context::peer_certificate(response).map(|der| hex::encode(Sha256::digest(der)));
     report["source"] = json!({
         "method":"GET", "http_version":response.map(|r|format!("{:?}",r.version())),
         "leaf_sha256":fingerprint,
         "kind":"https_url", "status_code":response.map(|response| response.status().as_u16()),
         "trust":trust, "captured_at":captured_at, "endpoint":resource,
         "demo_build":headers.filter(|_| fixture).and_then(fixture_build),
+        "context":context::summarize(response, captured_at / 1_000),
     });
     let Value::Array(mut checks) = report["checks"].take() else {
         bail!("Missing HTTPS check result");
@@ -331,10 +277,17 @@ fn result(url: &Url, fixture: bool, response: Option<&Response>) -> Result<Value
         "query-ci",
         "Export the application query metadata and CI assertion for parameter binding.",
     ));
-    let (verdict, reason, observed) =
-        headers
-            .map(cookie_summary)
-            .unwrap_or((UNKNOWN, "no_https_response", Value::Null));
+    let (verdict, reason, observed) = headers
+        .map(|headers| {
+            let (verdict, reason, cookies) = policies::cookie_policy(headers);
+            let observed = cookies["facts"].clone();
+            report["source"]["policies"] = policies::summarize(headers, cookies);
+            (verdict, reason, observed)
+        })
+        .unwrap_or((UNKNOWN, "no_https_response", Value::Null));
+    if headers.is_none() {
+        report["source"]["policies"] = policies::unavailable();
+    }
     checks.push(check(
         "A07-URL", verdict, reason, "medium", json!({"visible_set_cookie_secure":true}), observed,
         "https-cookie-flags", "Review cookies set by this endpoint and apply Secure where required.",
@@ -364,11 +317,12 @@ fn result(url: &Url, fixture: bool, response: Option<&Response>) -> Result<Value
 #[cfg(test)]
 mod tests {
     use super::*;
+    use reqwest::header::SET_COOKIE;
 
     #[test]
     fn cookie_report_contains_flags_without_cookie_names_or_values() {
         let mut headers = HeaderMap::new();
-        assert_eq!(cookie_summary(&headers).0, UNKNOWN);
+        assert_eq!(policies::cookie_policy(&headers).0, UNKNOWN);
         headers.append(
             SET_COOKIE,
             "one=secret; HttpOnly; SameSite=Lax".parse().unwrap(),
@@ -377,12 +331,12 @@ mod tests {
             SET_COOKIE,
             "two=private; secure; Path=/user".parse().unwrap(),
         );
-        let (verdict, _, observed) = cookie_summary(&headers);
+        let (verdict, _, observed) = policies::cookie_policy(&headers);
         assert_eq!(verdict, "fail");
         assert_eq!(
-            observed,
+            observed["facts"],
             json!({"set_cookie_count":2, "secure_count":1, "http_only_count":1,
-            "explicit_same_site_count":1, "unreadable_count":0})
+            "explicit_same_site_count":1, "unreadable_count":0, "same_site_none_without_secure_count":0})
         );
     }
 

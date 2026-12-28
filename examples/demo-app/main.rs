@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use axum::{
     Json, Router,
     extract::State,
@@ -7,7 +7,7 @@ use axum::{
     routing::{get, post},
 };
 use serde_json::{Value, json};
-use sqlx::{SqlitePool, sqlite::SqlitePoolOptions};
+use sqlx::{Arguments, Execute, Sqlite, SqlitePool, sqlite::SqlitePoolOptions};
 use std::{
     io::{self, Write},
     sync::{Arc, Mutex},
@@ -73,11 +73,32 @@ fn viewer_request(headers: &HeaderMap) -> bool {
         .is_some_and(|value| value == VIEWER)
 }
 
-async fn order_label(db: &SqlitePool, id: &str) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT label FROM orders WHERE id = ?")
-        .bind(id)
+struct Lookup {
+    label: Option<String>,
+    parameterized: bool,
+}
+
+async fn order_label(db: &SqlitePool, id: &str) -> Result<Lookup> {
+    let query = sqlx::query("SELECT label FROM orders WHERE id = ?").bind(id);
+    execute_lookup(db, query).await
+}
+
+async fn execute_lookup<'q>(
+    db: &SqlitePool,
+    mut query: impl Execute<'q, Sqlite>,
+) -> Result<Lookup> {
+    // Only this exact demo statement is reviewed. Execute the inspected SQL and arguments together.
+    let sql = query.sql();
+    let arguments = query.take_arguments().map_err(sqlx::Error::Encode)?;
+    let parameterized = sql == "SELECT label FROM orders WHERE id = ?"
+        && arguments.as_ref().is_some_and(|args| args.len() == 1);
+    let label = sqlx::query_scalar_with(sql, arguments.unwrap_or_default())
         .fetch_optional(db)
-        .await
+        .await?;
+    Ok(Lookup {
+        label,
+        parameterized,
+    })
 }
 
 async fn orders(State(app): State<App>, headers: HeaderMap) -> impl IntoResponse {
@@ -85,8 +106,10 @@ async fn orders(State(app): State<App>, headers: HeaderMap) -> impl IntoResponse
         return (StatusCode::FORBIDDEN, String::new());
     }
     match order_label(&app.orders, ORDER).await {
-        Ok(Some(label)) => (StatusCode::OK, label),
-        Ok(None) => (StatusCode::NOT_FOUND, String::new()),
+        Ok(Lookup {
+            label: Some(label), ..
+        }) => (StatusCode::OK, label),
+        Ok(_) => (StatusCode::NOT_FOUND, String::new()),
         Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, String::new()),
     }
 }
@@ -126,68 +149,86 @@ fn observation(release: Release, rule: &str, resource: &str, data: Value) -> Val
     })
 }
 
-async fn collect(app: &App, addr: &str, previous: Option<&str>) -> Result<Value> {
+async fn collect(app: &App, addr: &str) -> Result<Value> {
     let client = reqwest::Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(5))
         .build()?;
     let base = format!("http://{addr}");
-    let orders = client
-        .get(format!("{base}/orders"))
-        .header(header::AUTHORIZATION, VIEWER)
-        .send()
-        .await?;
-    let guest = client.get(format!("{base}/orders")).send().await?;
-    ensure!(
-        guest.status() == StatusCode::FORBIDDEN,
-        "Guest route assertion failed"
-    );
-    let viewer_status = orders.status();
-    ensure!(
-        matches!(viewer_status, StatusCode::OK | StatusCode::FORBIDDEN),
-        "Unexpected order status {viewer_status}"
-    );
-    let query_ok = order_label(&app.orders, ORDER).await?.as_deref() == Some("Packed")
-        && order_label(&app.orders, "missing").await?.is_none();
-
-    let start = now();
-    let response: Value = serde_json::from_str(
-        &client
-            .post(format!("{base}/sign-in"))
+    let access = async {
+        let orders = client
+            .get(format!("{base}/orders"))
             .header(header::AUTHORIZATION, VIEWER)
             .send()
-            .await?
-            .error_for_status()?
-            .text()
-            .await?,
-    )?;
-    let finish = now();
-    let signin = json!({
-        "test": {
-            "correlation_id": response["correlation_id"],
-            "timestamp": start,
-            "completed": true
-        },
-        "audit": {
-            "window_start": start,
-            "window_end": finish,
-            "complete": true,
-            "events": app.audit.lock().expect("audit log").clone()
-        }
-    });
-    let audit = match previous {
-        // Model an evidence job that reuses build 41's audit export after deploying build 42.
-        Some(path) => {
-            let prior: Value = serde_json::from_slice(&std::fs::read(path)?)?;
-            prior["observations"]
-                .as_array()
-                .and_then(|items| items.iter().find(|item| item["rule_id"] == "A09-01"))
-                .filter(|item| item["build_id"] == "41" && item["revision"] == "evidence-demo-41")
-                .context("Expected the build 41 sign-in audit observation")?
-                .clone()
-        }
-        None => observation(app.release, "A09-01", "orders-sign-in", signin),
+            .await?;
+        let guest = client.get(format!("{base}/orders")).send().await?;
+        ensure!(
+            guest.status() == StatusCode::FORBIDDEN,
+            "Guest route assertion failed"
+        );
+        let viewer_status = orders.status();
+        ensure!(
+            matches!(viewer_status, StatusCode::OK | StatusCode::FORBIDDEN),
+            "Unexpected order status {viewer_status}"
+        );
+        Ok(json!({
+            "route": "/orders", "role": "viewer", "configured_allowed": viewer_allowed("viewer"),
+            "ci_observed_allowed": viewer_status == StatusCode::OK
+        }))
     };
+    let lookup = async {
+        let existing = order_label(&app.orders, ORDER).await?;
+        let missing = order_label(&app.orders, "missing").await?;
+        Ok(json!({
+            "framework": "sqlx", "call_site": "examples/demo-app/main.rs#order_label",
+            "parameterized": existing.parameterized && missing.parameterized,
+            "ci_assertion_passed": existing.label.as_deref() == Some("Packed") && missing.label.is_none()
+        }))
+    };
+
+    let audit = async {
+        let start = now();
+        let response: Value = serde_json::from_str(
+            &client
+                .post(format!("{base}/sign-in"))
+                .header(header::AUTHORIZATION, VIEWER)
+                .send()
+                .await?
+                .error_for_status()?
+                .text()
+                .await?,
+        )?;
+        let finish = now();
+        Ok(json!({
+            "test": {
+                "correlation_id": response["correlation_id"],
+                "timestamp": start,
+                "completed": true
+            },
+            "audit": {
+                "window_start": start,
+                "window_end": finish,
+                "complete": true,
+                "events": app.audit.lock().expect("audit log").clone()
+            }
+        }))
+    };
+    let (access, lookup, audit) = tokio::join!(access, lookup, audit);
+    let jobs: [(&str, &str, Result<Value>); 3] = [
+        ("A01-01", "orders-viewer", access),
+        ("A05-01", "order-lookup", lookup),
+        ("A09-01", "orders-sign-in", audit),
+    ];
+    let observations: Vec<_> = jobs
+        .into_iter()
+        .filter_map(|(rule, resource, data)| match data {
+            Ok(data) => Some(observation(app.release, rule, resource, data)),
+            Err(_) => {
+                eprintln!("Demo evidence job unavailable: {rule}/{resource}");
+                None
+            }
+        })
+        .collect();
     Ok(json!({
         "schema_version": 1,
         "project": "Orders demo",
@@ -202,30 +243,11 @@ async fn collect(app: &App, addr: &str, previous: Option<&str>) -> Result<Value>
             {"rule_id": "A09-01", "resource": "orders-sign-in", "job": "verify-signin-audit",
              "expected": {"outcome": "success"}}
         ],
-        "observations": [
-            observation(app.release, "A01-01", "orders-viewer", json!({
-                "route": "/orders", "role": "viewer", "configured_allowed": viewer_allowed("viewer"),
-                "ci_observed_allowed": viewer_status == StatusCode::OK
-            })),
-            observation(app.release, "A05-01", "order-lookup", json!({
-                "framework": "sqlx", "call_site": "examples/demo-app/main.rs#order_label",
-                "parameterized": true, "ci_assertion_passed": query_ok
-            })),
-            audit
-        ]
+        "observations": observations
     }))
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
-    let (release, bundle, previous) = match args.as_slice() {
-        [build, bundle] if build == "41" => (Release::Before, bundle, None),
-        [build, bundle, previous] if build == "42" => {
-            (Release::After, bundle, Some(previous.as_str()))
-        }
-        _ => bail!("Usage: demo-app 41 BUNDLE | demo-app 42 BUNDLE BASELINE_BUNDLE"),
-    };
+async fn demo_orders() -> Result<SqlitePool> {
     let db = SqlitePoolOptions::new()
         .max_connections(1)
         .idle_timeout(None)
@@ -240,9 +262,20 @@ async fn main() -> Result<()> {
         .bind("Packed")
         .execute(&db)
         .await?;
+    Ok(db)
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let (release, bundle) = match args.as_slice() {
+        [build, bundle] if build == "41" => (Release::Before, bundle),
+        [build, bundle] if build == "42" => (Release::After, bundle),
+        _ => bail!("Usage: demo-app 41|42 BUNDLE"),
+    };
     let app = App {
         release,
-        orders: db,
+        orders: demo_orders().await?,
         audit: Arc::default(),
     };
     let router = Router::new()
@@ -254,10 +287,48 @@ async fn main() -> Result<()> {
     let address = listener.local_addr()?.to_string();
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
 
-    let evidence = collect(&app, &address, previous).await?;
+    let evidence = collect(&app, &address).await?;
     std::fs::write(bundle, serde_json::to_vec_pretty(&evidence)?)?;
     println!("{address}");
     io::stdout().flush()?;
     server.await??;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn lookup_binds_both_ids_and_returns_the_expected_labels() -> Result<()> {
+        let db = demo_orders().await?;
+        let existing = order_label(&db, ORDER).await?;
+        let missing = order_label(&db, "missing").await?;
+        assert!(existing.parameterized && missing.parameterized);
+        assert_eq!(existing.label.as_deref(), Some("Packed"));
+        assert_eq!(missing.label, None);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn placeholder_without_argument_is_unproven() -> Result<()> {
+        let db = demo_orders().await?;
+        let query = sqlx::query("SELECT label FROM orders WHERE id = ?");
+        let lookup = execute_lookup(&db, query).await?;
+        assert!(!lookup.parameterized);
+        assert_eq!(lookup.label, None);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn matching_result_with_unrelated_binding_is_unproven() -> Result<()> {
+        let db = demo_orders().await?;
+        let query =
+            sqlx::query("SELECT label FROM orders WHERE id = 'Maya''s order' AND ? IS NOT NULL")
+                .bind(ORDER);
+        let lookup = execute_lookup(&db, query).await?;
+        assert!(!lookup.parameterized);
+        assert_eq!(lookup.label.as_deref(), Some("Packed"));
+        Ok(())
+    }
 }

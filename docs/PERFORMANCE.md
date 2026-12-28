@@ -1,6 +1,30 @@
 # RustScope performance
 
+## RustScope 2.0 URL workflow
+
+Run a paired benchmark on Linux with release binaries built from the baseline and candidate. Build the baseline at `5aba9b6` in a separate checkout and record its binary path before building the candidate. From the candidate checkout, run the release profile.
+
+```sh
+cargo build --release --locked
+python3 tests/workbench_benchmark.py --profile release --baseline /path/to/baseline/rustscope
+```
+
+Both binaries use the same HTTPS loopback fixture and separate disposable state. After three warmups, the script times 30 URL checks with fresh state for each check and 30 searches over a ledger with 50 saved bundle runs. It verifies that each timed check sends one GET and that loading saved reports in the workbench sends no additional GETs. Workbench cold-start time ends when it announces its session URL. The script samples server RSS after 30 seconds idle. No browser or model runs during the benchmark.
+
+The JSON includes median and p95 result and history latency, server cold-start time, idle RSS in bytes, sample count, and machine details. The targets are a first-result p95 below 2 seconds and idle RSS below 50 MiB. Interpret these numbers as local fixture measurements. To time the existing offline benchmark with a debug binary, run `python3 tests/workbench_benchmark.py`.
+
+The paired run used Ubuntu on WSL2 with Linux 6.6.87, glibc 2.39, and an AMD Ryzen 5 4600H with 12 logical CPUs. The candidate met both targets.
+
+| Workload | Baseline `5aba9b6` | RustScope 2.0 candidate |
+|---|---:|---:|
+| First result, median / p95 | 69.637 / 112.898 ms | 53.275 / 74.541 ms |
+| History search, median / p95 | 21.439 / 30.560 ms | 14.789 / 15.980 ms |
+| Workbench cold start | 31.346 ms | 25.044 ms |
+| Idle workbench RSS | 14.29 MiB | 14.86 MiB |
+
 ## Paired Linux benchmark
+
+These release measurements predate the embedded shadcn workbench. They do not measure its asset size or startup performance.
 
 The baseline was the hybrid CLI and web working tree before optimization. Both release binaries ran on the same Linux x86_64 machine. Each run used fresh state with 24 projects, 600 archived header reports per project, and 20 imports of roughly 512 KB. All provider requests went to a loopback HTTP/1.1 mock with `TCP_NODELAY` enabled to keep delayed ACKs from dominating the zero-delay measurement.
 

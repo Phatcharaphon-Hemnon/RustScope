@@ -84,7 +84,19 @@ pub(super) async fn serve(
     let session = format!("/{}", auth::token());
     let url = format!("{origin}{session}/");
     let router = Router::new()
-        .route(&format!("{session}/"),get(|| async { Html(include_str!("viz.html")) }))
+        .route(&format!("{session}/"),get(|| async { Html(include_str!("viz.html").replace("/* VIZ_PAGES */", include_str!("viz-pages.js"))) }))
+        .route(&format!("{session}/workbench.js"),get(|| async {
+            ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                include_bytes!("../../ui/dist/workbench.js").as_slice())
+        }))
+        .route(&format!("{session}/workbench.css"),get(|| async {
+            ([(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+                include_bytes!("../../ui/dist/workbench.css").as_slice())
+        }))
+        .route(&format!("{session}/public-sans.woff2"),get(|| async {
+            ([(header::CONTENT_TYPE, "font/woff2")], include_bytes!("fonts/public-sans.woff2").as_slice())
+        }))
+        .route(&format!("{session}/OFL.txt"),get(|| async { include_str!("fonts/OFL.txt") }))
         .route(&format!("{session}/data"),get(move || async move {
             match data{
                 Some(view)=>Json((*view).clone()).into_response(),
@@ -107,7 +119,7 @@ pub(super) async fn serve(
                 headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
                 headers.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
                 headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
-                headers.insert(header::CONTENT_SECURITY_POLICY, "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'".parse().unwrap());
+                headers.insert(header::CONTENT_SECURITY_POLICY, "default-src 'none'; font-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'".parse().unwrap());
                 response
             }
         }));

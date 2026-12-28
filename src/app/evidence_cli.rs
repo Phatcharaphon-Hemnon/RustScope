@@ -7,10 +7,22 @@ use std::{
     io::{self, Write},
 };
 
+mod text;
+
+const CAPABILITIES_HELP: &str = "Usage: rustscope capabilities --format json
+List local evidence commands and example arguments without opening state.";
 const CHECK_HELP: &str = "Usage: rustscope check HTTPS_URL [--bundle FILE] [--format text|json]
        rustscope check --bundle FILE [--format text|json]
        [--mode standard|hardcore] [--local-model MODEL]
+       [--include-run-id]
        [--fail-on fail|incomplete] [--min-severity LEVEL] [--junit FILE] [--save] [--use-policy]
+
+HTTPS assessment: use only an authorized URL.
+One HTTPS request checks certificate validation, HSTS and the Secure flag on cookies returned here.
+Redirects are not followed. Other response policy observations are supplemental and do not affect verdicts.
+Access control, SQL binding and audit logs require application evidence.
+Add --bundle FILE for the same deployment or omit the URL to check the bundle offline.
+With --format json, --include-run-id adds the saved run ID or null for an unsaved check.
 
 Use --local-model with hardcore mode for advisory review.
 LEVEL is informational, low, medium, high, or critical. A minimum severity alone enables the fail gate.
@@ -30,6 +42,7 @@ pub(super) async fn run(command: &str, args: &[&str]) -> Result<i32> {
         println!(
             "{}",
             match command {
+                "capabilities" => CAPABILITIES_HELP,
                 "check" => CHECK_HELP,
                 "diff" => DIFF_HELP,
                 "next" => NEXT_HELP,
@@ -44,6 +57,7 @@ pub(super) async fn run(command: &str, args: &[&str]) -> Result<i32> {
         return Ok(0);
     }
     match command {
+        "capabilities" => capabilities(args).map(|()| 0),
         "check" => check(args).await,
         "diff" => diff(args).await.map(|()| 0),
         "next" => next(args).await.map(|()| 0),
@@ -126,6 +140,42 @@ fn json_output(value: &Value, mut output: impl Write) -> Result<()> {
     Ok(())
 }
 
+fn capabilities(args: &[&str]) -> Result<()> {
+    ensure!(args == ["--format", "json"], "{CAPABILITIES_HELP}");
+    let example = |name: &str, args: &[&str], kind: &str| {
+        let mut argv = vec![name];
+        argv.extend_from_slice(args);
+        argv.extend(["--format", "json"]);
+        json!({
+            "name": name,
+            "argv": argv,
+            "result_kind": kind,
+            "saves": if name == "check" { "url_or_explicit_save" } else { "never" },
+        })
+    };
+    let commands = [
+        example(
+            "check",
+            &["--bundle", "BUNDLE", "--save", "--include-run-id"],
+            "object",
+        ),
+        example("history", &[], "object"),
+        example("report", &["RUN"], "object"),
+        example("coverage", &["RUN"], "object"),
+        example("findings", &["RUN"], "array"),
+        example("next", &["RUN", "--id", "CHECK_ID"], "array"),
+        example("diff", &["BEFORE", "AFTER"], "object"),
+    ];
+    let data = json!({
+        "schema_version": 1,
+        "version": env!("CARGO_PKG_VERSION"),
+        "commands": commands,
+        "exit_codes": {"0": "completed", "1": "gate_triggered", "2": "error"},
+        "verdicts": ["pass", "fail", "insufficient_evidence"],
+    });
+    json_output(&data, io::stdout())
+}
+
 async fn check(args: &[&str]) -> Result<i32> {
     let options = Options::parse(
         args,
@@ -138,7 +188,7 @@ async fn check(args: &[&str]) -> Result<i32> {
             "--min-severity",
             "--junit",
         ],
-        &["--save", "--use-policy"],
+        &["--save", "--use-policy", "--include-run-id"],
         0..=1,
     )?;
     let path = options.get("--bundle");
@@ -148,6 +198,11 @@ async fn check(args: &[&str]) -> Result<i32> {
         "Missing HTTPS URL or --bundle FILE"
     );
     let as_json = options.json()?;
+    let include_run_id = options.values.contains_key("--include-run-id");
+    ensure!(
+        !include_run_id || as_json,
+        "--include-run-id requires --format json"
+    );
     let junit_output = options.get("--junit");
     ensure!(
         !junit_output
@@ -167,15 +222,18 @@ async fn check(args: &[&str]) -> Result<i32> {
         &options,
         &["mode", "local-model", "fail-on", "min-severity"],
     );
-    let (result, id) = workbench::assess(&input, options.values.contains_key("--save")).await?;
+    let (mut result, id) = workbench::assess(&input, options.values.contains_key("--save")).await?;
     let triggered = result["gate"]["triggered"] == true;
-    if let Some(id) = id {
+    if let Some(id) = &id {
         eprintln!("Saved {id} · rustscope viz");
     }
     if let Some(output) = junit_output {
         write_file(output, export::junit(&result)?.as_bytes())?;
     }
     if as_json {
+        if include_run_id {
+            result["run_id"] = json!(id);
+        }
         json_output(&result, io::stdout().lock())?;
     } else {
         print_check(&result)?;
@@ -205,66 +263,7 @@ fn print_field(out: &mut impl Write, label: &str, value: &Value) -> io::Result<(
 
 fn print_check(result: &Value) -> Result<()> {
     let mut out = io::stdout().lock();
-    writeln!(
-        out,
-        "{} / {} / build {} · {} mode",
-        safe_field(&result["project"]),
-        safe_field(&result["environment"]),
-        safe_field(&result["build_id"]),
-        safe_field(&result["mode"])
-    )?;
-    for check in result["checks"].as_array().into_iter().flatten() {
-        writeln!(
-            out,
-            "{} · {} · {} severity · {}",
-            safe_field(&check["id"]),
-            if check["verdict"] == "insufficient_evidence" {
-                "Not assessed".to_owned()
-            } else {
-                safe_field(&check["verdict"])
-            },
-            safe_field(&check["severity"]),
-            safe_field(&check["reason"])
-        )?;
-        print_field(&mut out, "Location", &check["location"])?;
-        let observed = if check["observed"].is_null() {
-            "Unavailable".to_owned()
-        } else {
-            compact_value(&check["observed"])
-        };
-        writeln!(out, "  Expected · {}", compact_value(&check["expected"]))?;
-        writeln!(out, "  Observed · {observed}")?;
-        match check["verdict"].as_str() {
-            Some("fail") => print_field(&mut out, "Fix", &check["fix"])?,
-            Some("insufficient_evidence") => {
-                print_field(&mut out, "Capture needed", &check["artifact"])?;
-                print_field(&mut out, "Producing job", &check["job"])?;
-            }
-            _ => continue,
-        }
-        print_field(&mut out, "Verify", &check["verify"])?;
-    }
-    let total = &result["coverage"]["total"];
-    writeln!(
-        out,
-        "{} passed · {} failed · {} not assessed",
-        total["pass"], total["fail"], total["insufficient_evidence"]
-    )?;
-    for id in result["gate"]["unknown_severity_ids"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
-        writeln!(out, "Unknown severity · {}", safe_field(id))?;
-    }
-    for trigger in result["gate"]["triggers"].as_array().into_iter().flatten() {
-        writeln!(
-            out,
-            "Gate triggered · {} {}",
-            safe_field(&trigger["reason"]),
-            safe_field(&trigger["check_id"])
-        )?;
-    }
+    text::assessment(&mut out, result)?;
     if result["mode"] == "hardcore" || result["review"].is_object() {
         print_review(&mut out, result)?;
     }
@@ -342,23 +341,7 @@ async fn diff(args: &[&str]) -> Result<()> {
         return json_output(&result, io::stdout().lock());
     }
     let mut out = io::stdout().lock();
-    writeln!(
-        out,
-        "{} / {} / build {} → {}",
-        safe_field(&result["project"]),
-        safe_field(&result["environment"]),
-        safe_field(&result["before_build_id"]),
-        safe_field(&result["after_build_id"])
-    )?;
-    for change in result["changes"].as_array().into_iter().flatten() {
-        writeln!(
-            out,
-            "{} · {} · {}",
-            safe_field(&change["id"]),
-            safe_field(&change["status"]),
-            safe_field(&change["reason"])
-        )?;
-    }
+    text::comparison(&mut out, &result)?;
     out.flush()?;
     Ok(())
 }
@@ -379,25 +362,7 @@ async fn next(args: &[&str]) -> Result<()> {
         return json_output(&actions, io::stdout().lock());
     }
     let mut out = io::stdout().lock();
-    if entries.is_empty() {
-        writeln!(out, "No matching actions.")?;
-    }
-    for action in entries {
-        let ids = action["check_ids"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(safe_field)
-            .collect::<Vec<_>>()
-            .join(", ");
-        writeln!(
-            out,
-            "{} · {}\n  {}",
-            safe_field(&action["action"]),
-            ids,
-            safe_field(&action["change"])
-        )?;
-    }
+    text::actions(&mut out, entries)?;
     out.flush()?;
     Ok(())
 }
@@ -497,6 +462,57 @@ async fn local(command: &str, args: &[&str]) -> Result<()> {
                 );
             }
         }
+        "timeline" => {
+            let opts = Options::parse(args, &["--format", "--offset"], &[], 0..=1)?;
+
+            let offset: usize = opts.get("--offset").unwrap_or("0").parse()?;
+
+            let data = workbench::action(json!({
+
+                "action":"timeline","id":opts.files.first(),"offset":offset,
+
+            }))
+            .await?;
+
+            if opts.json()? {
+                return json_output(&data, stdout());
+            }
+
+            if let Some(message) = data["error"]["message"].as_str() {
+                eprintln!("{}", clean(message));
+            }
+
+            let mut out = stdout();
+            text::timeline(&mut out, &data)?;
+            if let Some(offset) = data["next_offset"].as_u64() {
+                writeln!(out, "Next page: --offset {offset}")?;
+            }
+        }
+
+        "coverage" => {
+            let opts = Options::parse(args, &["--format"], &[], 0..=1)?;
+
+            let mut input = json!({"action":"coverage","id":opts.files.first()});
+
+            if let Some(path) = opts
+                .files
+                .first()
+                .filter(|path| std::path::Path::new(path).is_file())
+            {
+                input["result"] = read_json(path)?;
+
+                input["id"] = Value::Null;
+            }
+
+            let data = workbench::action(input).await?;
+
+            if opts.json()? {
+                return json_output(&data, stdout());
+            }
+
+            text::coverage(&mut stdout(), &data)?;
+        }
+
         "policy" => {
             let opts = Options::parse(
                 args,
@@ -636,16 +652,7 @@ async fn local(command: &str, args: &[&str]) -> Result<()> {
             } else if opts.json()? {
                 json_output(&Value::Array(rows), stdout())?;
             } else {
-                for row in rows {
-                    println!(
-                        "{} · {} · {} · {} · {}",
-                        safe_field(&row["id"]),
-                        safe_field(&row["verdict"]),
-                        safe_field(&row["status"]),
-                        safe_field(&row["decision"]),
-                        safe_field(&row["reason"])
-                    );
-                }
+                text::findings(&mut stdout(), &rows)?;
             }
         }
         _ => bail!("Unknown command"),

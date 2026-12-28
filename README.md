@@ -12,6 +12,8 @@ rustscope viz
 
 Enter an HTTPS URL you control and click **Run check**. You don’t need an account, an evidence file, or an AI model.
 
+Use Overview, Findings, Fixes and Compare to review a build. Expand **More** for Site, Coverage, Timeline and Reports. HARDCORE provides optional local review.
+
 Prefer the terminal? Replace the example URL with yours.
 
 ```sh
@@ -51,6 +53,8 @@ Compare builds 41 and 42. Look for three outcomes in build 42.
 - **Verified fixed** — the HSTS lifetime now meets the one-year minimum.
 - **Still failing** — a cookie still lacks `Secure`.
 - **Not assessed** — the audit evidence comes from build 41, so the comparison marks it `not_comparable`.
+
+The runner saves both reports, the comparison, next actions, JUnit XML, and a short build summary under `target/evidence-demo`. The [CI recipe](docs/DEVELOPMENT.md#run-the-two-build-demo) shows how to collect evidence from your own application tests.
 
 ## Guides
 

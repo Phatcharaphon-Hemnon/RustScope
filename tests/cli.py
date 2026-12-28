@@ -205,6 +205,11 @@ def check_migration(state, env, account):
 
 def run(state, server):
     env = dict(os.environ, RUSTSCOPE_STATE=str(state))
+    help_text = subprocess.check_output([BINARY, "check", "--help"], env=env, text=True)
+    for phrase in ("HTTPS assessment", "certificate validation", "HSTS", "Secure flag",
+                   "Redirects are not followed", "Access control", "SQL binding", "audit logs",
+                   "application evidence", "offline", "supplemental"):
+        assert phrase in help_text, phrase
     assert "import PROJECT FILE" in subprocess.check_output([BINARY, "--help"], env=env, text=True)
     assert subprocess.check_output([BINARY, "--version"], env=env, text=True).startswith("rustscope ")
     for removed in ("headers", "scan"):

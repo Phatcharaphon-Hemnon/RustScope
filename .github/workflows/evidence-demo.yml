@@ -2,10 +2,11 @@ name: Evidence demo
 
 on:
   push:
-    branches: ['codex/rustscope-evidence-engine']
+    branches: ['codex/rustscope-evidence-engine', 'codex/rustscope-2']
   pull_request:
     paths:
       - 'src/**'
+      - 'ui/**'
       - 'migrations/**'
       - 'examples/demo-app/**'
       - 'examples/release-*.json'
@@ -15,6 +16,7 @@ on:
       - 'tests/url_check.py'
       - 'tests/cli.py'
       - 'tests/web.py'
+      - 'tests/workbench_browser.cjs'
       - 'Cargo.*'
       - '.github/workflows/evidence-demo.yml'
   workflow_dispatch:
@@ -23,6 +25,27 @@ permissions:
   contents: read
 
 jobs:
+  ui-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Install and build UI
+        working-directory: ui
+        run: |
+          npm ci
+          npm run check:design
+          npm run build
+      - name: Verify checked-in UI assets
+        run: |
+          git diff --exit-code -- ui/dist
+          test -z "$(git ls-files --others --exclude-standard -- ui/dist)"
+
   loopback:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -33,13 +56,22 @@ jobs:
           rustup toolchain install stable --profile minimal
           cargo +stable build --locked --bin rustscope --example demo-app
       - name: Run Rust tests on Linux
-        run: cargo +stable test --locked
+        run: |
+          cargo +stable test --locked
+          cargo +stable test --locked --example demo-app
       - name: Verify one-request behavior, certificate rejection and redaction
         run: python3 tests/url_check.py
       - name: Verify evidence evaluation, review and exports
         run: python3 tests/evidence.py
       - name: Verify live CLI and workbench parity
         run: python3 tests/parity.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check rendered control sizes and workbench behavior in Chrome
+        run: |
+          npm --prefix ui ci --ignore-scripts
+          CHROMIUM_PATH="$(command -v google-chrome)" node tests/workbench_browser.cjs
       - name: Verify project authentication, permissions and assessment import
         run: python3 tests/project_parity.py
       - name: Verify authenticated CLI and shared job control in a Linux terminal
@@ -48,6 +80,8 @@ jobs:
           python3 tests/web.py
       - name: Check both releases and verify their comparison
         run: python3 examples/demo-app/run.py
+      - name: Publish build comparison in the job summary
+        run: cat target/evidence-demo/summary.md >> "$GITHUB_STEP_SUMMARY"
       - name: Upload release evidence and test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -56,4 +90,5 @@ jobs:
           path: |
             target/evidence-demo/*.json
             target/evidence-demo/*.xml
+            target/evidence-demo/summary.md
           if-no-files-found: warn
