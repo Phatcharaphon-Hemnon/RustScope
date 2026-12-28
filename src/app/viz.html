@@ -2149,10 +2149,13 @@
       node.hidden = !error;
       node.textContent = error ? `Latest run failed · ${error}` : '';
     }
-    function present(data, report, preserve = false, updateHistory = true) {
+    function updateLedger(data, updateHistory = true) {
       if (updateHistory && !ui.historySearch && Array.isArray(data.history)) ui.history = data.history;
       if (updateHistory && !ui.historySearch && data.total != null) ui.total = data.total;
       if (data.version != null) ui.version = data.version;
+    }
+    function present(data, report, preserve = false, updateHistory = true) {
+      updateLedger(data, updateHistory);
       ui.report = report;
       if (!preserve) byId('newer').hidden = true;
       if (data.result) load(data, preserve);
@@ -2212,9 +2215,11 @@
           [...new FormData(form).values()].some(value => Boolean(value)));
     }
     async function pollLatest() {
-      const {report, offset, baselineId} = ui;
+      const {report, offset, baselineId, data: displayed} = ui;
       const canRefresh = () => !document.hidden && !ui.busy && report === ui.report &&
-        offset === ui.offset && baselineId === ui.baselineId && !hasEditor() && byId('project-workspace').hidden;
+        displayed === ui.data && offset === ui.offset && baselineId === ui.baselineId &&
+        !(byId('sections').classList.contains('menu-open') && byId('section-toggle').getClientRects().length) &&
+        !hasEditor() && byId('project-workspace').hidden;
       if (!canRefresh()) return;
       try {
         const {version} = await action('version');
@@ -2230,6 +2235,16 @@
           ui.version = data.version ?? version;
           historyOptions();
         } else if (report !== 'files') {
+          // Saved assessments are immutable. Only decisions and advice can change
+          // for a pinned run and baseline. A defaults write must not rebuild the DOM.
+          if (data.id && data.id === displayed?.id && data.result &&
+              JSON.stringify(data.reviews) === JSON.stringify(displayed.reviews) &&
+              JSON.stringify(data.result.review) === JSON.stringify(displayed.result.review) &&
+              JSON.stringify(data.baseline?.review) === JSON.stringify(displayed.baseline?.review)) {
+            updateLedger(data);
+            historyOptions();
+            return;
+          }
           const focusedCheck = document.activeElement?.dataset.check;
           if (ui.data?.id && data.id && ui.data.id !== data.id) {
             byId('newer').hidden = false;

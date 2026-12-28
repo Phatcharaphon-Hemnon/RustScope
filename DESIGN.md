@@ -9,6 +9,7 @@ colors:
   ink: "#f1f1f2"
   muted: "#ababaf"
   line: "#2b2b2e"
+  control-line: "#39393d"
   accent: "#d3d3d7"
   good: "#85c8a8"
   bad: "#ed9690"
@@ -81,6 +82,8 @@ RustScope is an Operate surface for reviewing evidence. Its restrained workspace
 ## Colors
 
 The shared dark palette in `ui/src/tokens.css` uses wash for the canvas, sidebar for navigation and inputs, paper for panels, and raised for controls. Ink carries primary text, muted carries supporting text, and line separates surfaces. Accent identifies focus and actions. Good, bad and warn identify passing, failing and unassessed or incomparable evidence with text labels.
+
+Use `--control-line` for the borders of buttons, fields and file selectors. Use `--line` for panel edges and dividers.
 
 Projects also supports a light palette in `src/app/web/app.css`, selected by system preference or the theme control. The report workbench uses the dark palette. Keep semantic roles consistent across modes.
 

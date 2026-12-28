@@ -350,6 +350,23 @@ async function checkAdviceSelection(page, visit, candidate, baseline) {
   await page.waitForFunction(id => ui.data.id === id && !ui.busy, candidate);
 }
 
+// A defaults write advances the ledger version without changing the report.
+// Exercise the refresh at a known point instead of racing the five-second timer.
+async function checkPreferenceRefresh(page) {
+  return page.evaluate(async () => {
+    const heading = document.querySelector('#detail h2');
+    const settings = await action('policy');
+    await action('policy', {settings});
+    const {version} = await action('version');
+    await pollLatest();
+    return {
+      menuOpen: byId('section-toggle').getAttribute('aria-expanded') === 'true',
+      sameHeading: heading.isConnected,
+      refreshed: ui.version === version,
+    };
+  });
+}
+
 async function test() {
   assert.ok(process.env.CHROMIUM_PATH, 'Set CHROMIUM_PATH to the Chromium executable.');
   const state = await fs.mkdtemp(path.join(os.tmpdir(), 'rustscope-workbench-browser-'));
@@ -511,12 +528,23 @@ async function test() {
     await visit('overview');
     for (const width of [390, 1360]) {
       await page.setViewportSize({width, height:660});
+      if (width === 390) {
+        await page.locator('#section-toggle').click();
+        const {menuOpen} = await checkPreferenceRefresh(page);
+        assert.ok(menuOpen, 'A preference refresh closed the section menu');
+        await page.keyboard.press('Escape');
+      }
       for (const keyboard of [true, false]) {
         await visit('overview');
         const failed = page.locator('#highlights button').filter({hasText:'Failed'}).first();
         if (keyboard) await failed.press('Enter');
         else await failed.click();
         assert.ok(await page.locator('#detail').evaluate(node => node === document.activeElement));
+        if (width === 1360 && keyboard) {
+          const {sameHeading, refreshed} = await checkPreferenceRefresh(page);
+          assert.ok(refreshed, 'The new ledger version was not consumed');
+          assert.ok(sameHeading, 'A preference refresh replaced the active finding');
+        }
         for (const selector of ['#detail h2', '#detail .slate p']) {
           const bounds = await page.locator(selector).first().boundingBox();
           assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= 660,
@@ -536,6 +564,10 @@ async function test() {
     }
     await page.setViewportSize({width:1360,height:900});
     await visit('findings');
+    await cli('review',checkId,'--run',savedAfter,'--decision','awaiting_verification',
+      '--author','CLI reviewer','--rationale','Check the updated headers');
+    await page.evaluate(() => pollLatest());
+    await waitForText(page,'#detail','Awaiting verification');
     await checkDetailVariants(page);
     await page.locator('#search').fill('A02-02/accounts-https');
     await page.locator('#checks button').first().click();
